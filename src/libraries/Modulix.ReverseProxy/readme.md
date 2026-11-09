@@ -1,14 +1,33 @@
 # Modulix - Reverse Proxy
 
-Reverse proxy management library for the Modulix framework.
+Dynamic in-memory YARP route and cluster management for Modulix modules.
 
-## setup
+## Setup
 
-To use the Modulix Reverse Proxy library, add the following package reference to your project:
+Reference the project directly, or add the package from a configured NuGet source:
 
 ```xml
 <PackageReference Include="Modulix.ReverseProxy" Version="1.0.1" />
 ```
+
+Register and map the proxy in an ASP.NET Core application:
+
+```csharp
+using Modulix.ReverseProxy;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddAuthorization();
+builder.Services.AddReverseProxyServices();
+
+var app = builder.Build();
+app.UseAuthorization();
+app.MapModulixReverseProxy();
+app.Run();
+```
+
+Inject `IReverseProxyService` to populate or update `ProxyModuleDefinition` instances with `UpdateModules` or `UpsertModule`, and remove routes with `RemoveModule`. No module routes exist until definitions are provided.
+
+Each route matches its endpoint's HTTP method and module base path, strips the base-path prefix, and forwards to the configured localhost container port. The routes use YARP's anonymous authorization policy; protect endpoints in the hosted module when authentication is required.
 
 ## changelog
 

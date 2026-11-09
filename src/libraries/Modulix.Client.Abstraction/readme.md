@@ -1,6 +1,21 @@
-# Modulix - Abstraction
+# Modulix - Client Abstraction
 
-Abstraction library for the Modulix HTTP client.
+Shared contracts for the Modulix management API and HTTP client.
+
+## Contents
+
+- `IModulixApi` and the module, module-version, sub-endpoint, and scanner client interfaces.
+- Request and response DTOs, pagination and query models, and status enums.
+
+## Setup
+
+Reference the project directly, or add the package from a configured NuGet source:
+
+```xml
+<PackageReference Include="Modulix.Client.Abstraction" Version="1.2.0" />
+```
+
+The abstraction defines the contracts; use `Modulix.Client` for the HTTP implementation.
 
 ## changelog
 

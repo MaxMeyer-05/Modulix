@@ -1,14 +1,31 @@
 # Modulix - Client
 
-HTTP client library for the Modulix framework.
+HTTP client implementation for the Modulix management API. It uses the interfaces and DTOs from `Modulix.Client.Abstraction`.
 
-## setup
+## Setup
 
-To use the Modulix HTTP client library, add the following package reference to your project:
+Reference the project directly, or add the package from a configured NuGet source:
 
 ```xml
 <PackageReference Include="Modulix.Client" Version="1.2.0" />
 ```
+
+Register the client with the API base URL:
+
+```csharp
+using Modulix.Client;
+
+builder.Services.AddModulixApi("http://localhost:5284");
+```
+
+The returned `IHttpClientBuilder` can be used to configure authentication or other HTTP handlers. Inject `IModulixApi` to access the `Module`, `ModuleVersion`, `SubEndpoint`, and `Scanner` clients. Management endpoints require a bearer token; supply it through a handler or the individual method's `authToken` argument:
+
+```csharp
+using var response = await api.Module.GetAllModulesAsync(authToken: accessToken);
+response.EnsureSuccessStatusCode();
+```
+
+The methods return `HttpResponseMessage`; dispose the response and inspect its status and content.
 
 ## changelog
 
