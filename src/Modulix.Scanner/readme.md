@@ -32,6 +32,9 @@ docker build -t ghcr.io/maxmeyer-05/modulix-scanner:latest -f .\src\Modulix.Scan
 
 ## changelog
 
+### 2.0.0
+- Added multi-targeting for .NET 10 and .NET 11.
+
 ### 1.0.1
 - Fixed assembly resolution for local `Microsoft.AspNetCore.*` and `Microsoft.Extensions.*` package dependencies in the module directory when not present in the shared runtime.
 

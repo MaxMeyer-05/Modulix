@@ -7,7 +7,7 @@ HTTP client implementation for the Modulix management API. It uses the interface
 Reference the project directly, or add the package from a configured NuGet source:
 
 ```xml
-<PackageReference Include="Modulix.Client" Version="1.2.0" />
+<PackageReference Include="Modulix.Client" Version="2.0.0" />
 ```
 
 Register the client with the API base URL:
@@ -28,6 +28,11 @@ response.EnsureSuccessStatusCode();
 The methods return `HttpResponseMessage`; dispose the response and inspect its status and content.
 
 ## changelog
+
+### 2.0.0
+- Added the Dockerfile template client for listing, creating, updating, deleting, and retrieving template content.
+- Renamed management client interfaces to resource-based names and added Dockerfile template selection to module and version uploads.
+- Added multi-targeting for .NET 10 and .NET 11.
 
 ### 1.2.0
 - Added `GetModuleStatsAsync` to `ModulixApi` (`IModuleManagementClient`) for retrieving live container resource statistics.

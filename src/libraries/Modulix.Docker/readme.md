@@ -13,7 +13,7 @@ Docker client registration and container management services for the Modulix pla
 Reference the project directly, or add the package from a configured NuGet source:
 
 ```xml
-<PackageReference Include="Modulix.Docker" Version="1.2.0" />
+<PackageReference Include="Modulix.Docker" Version="2.0.0" />
 ```
 
 In an ASP.NET Core application, bind the Docker settings before registering the services:
@@ -31,6 +31,10 @@ builder.Services.AddDockerServices();
 The daemon must be able to access the host directories used for module build contexts and bind mounts. The module image template uses `mcr.microsoft.com/dotnet/aspnet:10.0`; its network and image are not configurable through `DockerSettings`.
 
 ## changelog
+
+### 2.0.0
+- Added Dockerfile template support for building module images, including configurable base image, entry assembly, and port placeholders.
+- Added multi-targeting for .NET 10 and .NET 11.
 
 ### 1.2.0
 - Added `ContainerStats` and `IDockerService.GetContainerStatsAsync` / `DockerService.GetContainerStatsAsync` to inspect live container CPU %, memory usage/limit (MiB), uptime, and exit code.

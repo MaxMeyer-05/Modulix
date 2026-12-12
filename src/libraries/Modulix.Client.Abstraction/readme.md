@@ -12,12 +12,17 @@ Shared contracts for the Modulix management API and HTTP client.
 Reference the project directly, or add the package from a configured NuGet source:
 
 ```xml
-<PackageReference Include="Modulix.Client.Abstraction" Version="1.2.0" />
+<PackageReference Include="Modulix.Client.Abstraction" Version="2.0.0" />
 ```
 
 The abstraction defines the contracts; use `Modulix.Client` for the HTTP implementation.
 
 ## changelog
+
+### 2.0.0
+- Added Dockerfile template DTOs and client contracts, and added template selection to module and version upload contracts.
+- Renamed management client interfaces to resource-based names.
+- Added multi-targeting for .NET 10 and .NET 11.
 
 ### 1.2.0
 - Added `ModuleStatsDto` and `IModuleManagementClient.GetModuleStatsAsync` for live module container statistics.

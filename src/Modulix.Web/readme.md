@@ -43,6 +43,11 @@ Open `http://localhost:5038`. The `https` launch profile also exposes `https://l
 
 ## changelog
 
+### 2.0.0
+- Added a Dockerfile Templates page to create, view, rename, and delete custom templates, with built-in template badges and inline error and success feedback.
+- Added template selection when creating a module or updating its files.
+- Added multi-targeting for .NET 10 and .NET 11.
+
 ### 1.2.0
 - Displayed live container resource metrics (CPU usage %, memory usage/limit in MiB, container uptime, and last exit code) in the **Runtime & storage** section on `/modules/{id}`.
 - Added inline actions on `/modules/{id}` (`_DetailEndpoints.cshtml`) to activate, deactivate, and delete individual module sub-endpoints.
