@@ -14,11 +14,10 @@ using Modulix.Services;
 using Modulix.Services.Interfaces;
 
 using Modulix.Docker;
-using Modulix.Docker.Options;
-using Modulix.Docker.Services;
+using Modulix.Docker.Services.Interfaces;
 
-using Modulix;
 using Modulix.Mappers;
+using Modulix.Settings;
 using Modulix.Extensions;
 using Modulix.Infrastructure;
 
@@ -28,6 +27,8 @@ using Modulix.ReverseProxy;
 using Modulix.ReverseProxy.Services;
 
 using Modulix.Client.Models.Enums;
+using Modulix.Services.Storage;
+using Modulix.Services.Storage.Interfaces;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -37,6 +38,11 @@ builder.Host.UseSerilog((context, services, configuration) => configuration
 builder.Services.AddOptions<ModuleSettings>()
     .Bind(builder.Configuration.GetSection(ModuleSettings.SectionName))
     .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+builder.Services.AddOptions<StorageSettings>()
+    .Bind(builder.Configuration.GetSection(StorageSettings.SectionName))
+    .ValidateDataAnnotations()
     .PostConfigure<IHostEnvironment>((options, env) =>
     {
         if (!string.IsNullOrWhiteSpace(options.StorageBasePath))
@@ -44,12 +50,26 @@ builder.Services.AddOptions<ModuleSettings>()
     })
     .ValidateOnStart();
 
-builder.Services.AddOptions<DockerOptions>()
-    .Bind(builder.Configuration.GetSection(DockerOptions.SectionName))
+builder.Services.AddOptions<DockerSettings>()
+    .Bind(builder.Configuration.GetSection(DockerSettings.SectionName))
     .ValidateDataAnnotations()
     .ValidateOnStart();
 
-builder.Services.AddScoped<DirectoryExtension>();
+builder.Services.AddOptions<AuthorizationSettings>()
+    .Bind(builder.Configuration.GetSection(AuthorizationSettings.SectionName))
+    .ValidateDataAnnotations()
+    .PostConfigure(options =>
+    {
+        if (options.AutoProvisionContainer)
+        {
+            options.Authority = AuthorizationSettings.Default.Authority;
+            options.Audience ??= AuthorizationSettings.Default.Audience;
+        }
+    });
+
+builder.Services.AddScoped<IStorageService, StorageService>();
+builder.Services.AddScoped<IModuleStorageService, ModuleStorageService>();
+builder.Services.AddScoped<IDockerfileTemplateStorageService, DockerfileTemplateStorageService>();
 builder.Services.AddScoped<ModuleVersionExtension>();
 builder.Services.AddScoped<ModuleEndpointExtension>();
 
@@ -57,8 +77,14 @@ builder.Services.AddScoped<IModuleService, ModuleService>();
 builder.Services.AddScoped<IScannerService, ScannerService>();
 builder.Services.AddScoped<ISubEndpointService, SubEndpointService>();
 builder.Services.AddScoped<IModuleVersionService, ModuleVersionService>();
+builder.Services.AddScoped<IDockerfileTemplateService, DockerfileTemplateService>();
 
 builder.Services.AddSingleton<IModuleEndpointScanner, ModuleEndpointScanner>();
+
+builder.Services.AddSingleton<KeycloakService>();
+builder.Services.AddSingleton<IKeycloakService>(sp => sp.GetRequiredService<KeycloakService>());
+builder.Services.AddHostedService(sp => sp.GetRequiredService<KeycloakService>());
+
 builder.Services.AddDockerServices();
 builder.Services.AddReverseProxyServices();
 
@@ -116,8 +142,12 @@ builder.Services
             .Get<AuthorizationSettings>()
             ?? AuthorizationSettings.Default;
 
+        if (authOptions.AutoProvisionContainer)
+            authOptions = AuthorizationSettings.Default;
+
         options.Authority = authOptions.Authority;
         options.RequireHttpsMetadata = authOptions.Authority.StartsWith("https:", StringComparison.OrdinalIgnoreCase);
+        options.RefreshOnIssuerKeyNotFound = true;
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidIssuer = authOptions.Authority,
@@ -168,7 +198,7 @@ using (var scope = app.Services.CreateScope())
     var dbContext = scope.ServiceProvider.GetRequiredService<ServerContext>();
     await dbContext.Database.MigrateAsync();
 
-    var dockerService = scope.ServiceProvider.GetRequiredService<IDockerService>();
+    var moduleDockerService = scope.ServiceProvider.GetRequiredService<IModuleDockerService>();
     var reverseProxyService = scope.ServiceProvider.GetRequiredService<IReverseProxyService>();
     var candidateModules = await dbContext.Modules
         .Include(m => m.SubEndpoints)
@@ -181,7 +211,7 @@ using (var scope = app.Services.CreateScope())
     foreach (var module in candidateModules)
     {
         var isRunning = !string.IsNullOrWhiteSpace(module.ContainerId)
-            && await dockerService.IsContainerRunningAsync(module.ContainerId);
+            && await moduleDockerService.IsModuleRunningAsync(module.ContainerId);
 
         if (isRunning)
         {

@@ -8,10 +8,12 @@ using Modulix.Client.Models.Dtos.Query;
 using Modulix.Client.Models.Enums;
 
 using Modulix.Extensions;
-using Modulix.Docker.Services;
+using Modulix.Services.Storage.Interfaces;
 using Modulix.Database.DbContexts;
+
 using Modulix.Scanner.Interfaces;
 using Modulix.Services.Interfaces;
+using Modulix.Docker.Services.Interfaces;
 
 namespace Modulix.Services;
 
@@ -36,12 +38,13 @@ public class ModuleVersionService : IModuleVersionService
     /// <summary>
     /// The Docker service.
     /// </summary>
-    private readonly IDockerService _dockerService;
+    private readonly IModuleDockerService _dockerService;
 
     /// <summary>
     /// The directory extension for handling module directories and archives.
     /// </summary>
-    private readonly DirectoryExtension _directoryExtension;
+    private readonly IModuleStorageService _moduleStorage;
+    private readonly IDockerfileTemplateService _dockerfileTemplates;
 
     /// <summary>
     /// The module endpoint extension for validating and reconciling endpoints.
@@ -60,25 +63,28 @@ public class ModuleVersionService : IModuleVersionService
     /// <param name="logger">The logger.</param>
     /// <param name="dockerService">The Docker service.</param>
     /// <param name="endpointScanner">The module endpoint scanner.</param>
-    /// <param name="directoryExtension">The directory extension for handling module directories and archives.</param>
+    /// <param name="moduleStorage">The module-specific storage service.</param>
     /// <param name="moduleEndpointExtension">The extension for validating and reconciling module endpoints.</param>
     /// <param name="moduleVersionExtension">The extension for handling module version limits.</param>
+    /// <param name="dockerfileTemplates">The reusable Dockerfile template service.</param>
     public ModuleVersionService(
         ServerContext context,
         ILogger<ModuleVersionService> logger,
-        IDockerService dockerService,
+        IModuleDockerService dockerService,
         IModuleEndpointScanner endpointScanner,
-        DirectoryExtension directoryExtension,
+        IModuleStorageService moduleStorage,
         ModuleEndpointExtension moduleEndpointExtension,
-        ModuleVersionExtension moduleVersionExtension)
+        ModuleVersionExtension moduleVersionExtension,
+        IDockerfileTemplateService dockerfileTemplates)
     {
         _context = context;
         _logger = logger;
         _dockerService = dockerService;
         _endpointScanner = endpointScanner;
-        _directoryExtension = directoryExtension;
+        _moduleStorage = moduleStorage;
         _moduleEndpointExtension = moduleEndpointExtension;
         _moduleVersionExtension = moduleVersionExtension;
+        _dockerfileTemplates = dockerfileTemplates;
     }
 
     /// <inheritdoc/>
@@ -190,7 +196,10 @@ public class ModuleVersionService : IModuleVersionService
         var previousEndpointStatuses = module.SubEndpoints
             .Select(endpoint => (Endpoint: endpoint, endpoint.Status))
             .ToList();
-        var versionDirectory = await _directoryExtension.CreateModuleTargetPathAsync(module.Id, normalizedVersion, dto.ModuleFile, ct);
+        var dockerfileTemplate = dto.DockerfileTemplateId is int templateId
+            ? await _dockerfileTemplates.ReadContentAsync(templateId, ct)
+            : null;
+        var versionDirectory = await _moduleStorage.CreateModuleTargetPathAsync(module.Id, normalizedVersion, dto.ModuleFile, ct, dockerfileTemplate);
         var newVersion = dto.ToVersionEntity();
         newVersion.ModuleId = module.Id;
         newVersion.StoragePath = versionDirectory;
@@ -221,13 +230,21 @@ public class ModuleVersionService : IModuleVersionService
             }
 
             newVersion.ModuleEntryAssemblyFileName = scanResponse.Result!.EntryAssemblyFileName;
-            report = await _moduleEndpointExtension.CreateEndpointDiscrepancyReportAsync(module, scanResponse.Result.DiscoveredEndpoints, ct);
+            var restorableVersion = previousState.Status == ModuleStatus.Running ? previousState.CurrentVersion : null;
+            report = await _moduleEndpointExtension.CreateEndpointDiscrepancyReportAsync(
+                module, scanResponse.Result.DiscoveredEndpoints, restorableVersion, ct);
         }
         catch (Exception ex)
         {
-            if (module.ContainerId != previousState.ContainerId && !string.IsNullOrWhiteSpace(module.ContainerId))
+            var containerReplaced = module.ContainerId != previousState.ContainerId;
+            if (containerReplaced && !string.IsNullOrWhiteSpace(module.ContainerId))
             {
                 await _dockerService.TryRemoveModuleContainerAsync(module.ContainerId, module.Id);
+            }
+
+            if (containerReplaced && previousState.Status == ModuleStatus.Running && !string.IsNullOrWhiteSpace(previousState.ContainerId))
+            {
+                await _moduleEndpointExtension.RestartReplacedContainerAsync(previousState.ContainerId, module.Id);
             }
 
             var autoDetectChanges = _context.ChangeTracker.AutoDetectChangesEnabled;
@@ -249,22 +266,16 @@ public class ModuleVersionService : IModuleVersionService
             {
                 _context.ChangeTracker.AutoDetectChangesEnabled = autoDetectChanges;
             }
-            _directoryExtension.DeleteModuleDirectory(versionDirectory, module.Id);
+            _moduleStorage.DeleteDirectory(versionDirectory, module.Id);
 
             _logger.LogError(ex, "An error occurred while creating version '{Version}' for module with ID '{ModuleId}'.", normalizedVersion, moduleId);
             throw;
         }
 
-        // Remove old container when the new version is running; keep previous version directory for rollbacks
-        if (module.Status == ModuleStatus.Running &&
-            !string.IsNullOrWhiteSpace(previousState.ContainerId) &&
-            previousState.ContainerId != module.ContainerId)
-        {
-            await _dockerService.TryRemoveModuleContainerAsync(previousState.ContainerId, module.Id);
-        }
+        var replacementFailed = module.CurrentVersion != normalizedVersion;
 
         // Remove excess inactive versions after successful activation
-        if (module.Status == ModuleStatus.Running &&
+        if (module.Status == ModuleStatus.Running && !replacementFailed &&
             _moduleVersionExtension.HasReachedAllowedVersionLimit(module.Versions.Count))
         {
             var excessVersions = _moduleVersionExtension.GetExcessInactiveVersions(module);
@@ -281,7 +292,11 @@ public class ModuleVersionService : IModuleVersionService
             DiscrepancyReport = report,
             Message = report?.HasDiscrepancy == true
                 ? "Endpoints require confirmation before the updated container is activated."
-                : "Replacement container activated successfully."
+                : replacementFailed
+                    ? $"The replacement container failed to start. Version '{module.CurrentVersion}' is still active."
+                    : module.Status == ModuleStatus.Failed
+                        ? "The replacement container failed to start."
+                        : "Replacement container activated successfully."
         };
     }
 
@@ -336,28 +351,44 @@ public class ModuleVersionService : IModuleVersionService
                 : ModuleEndpointsStatus.Inactive;
         }
 
+        _moduleStorage.EnsureModuleDataDirectory(module.Id);
+        module.CurrentVersion = targetVersion.Version;
+        module.Status = ModuleStatus.Starting;
+
+        ModuleContainerReplacementOutcome outcome;
         try
         {
-            _directoryExtension.EnsureModuleDataDirectory(module.Id);
-            module.CurrentVersion = targetVersion.Version;
-            module.Status = ModuleStatus.Starting;
+            outcome = await _moduleEndpointExtension.ReplaceModuleContainerAsync(
+                module, targetVersion, previousState.Status == ModuleStatus.Running, ct);
+        }
+        catch
+        {
+            (module.ContainerId, module.CurrentVersion, module.Status) = previousState;
+            foreach (var previousEndpoint in previousEndpointStatuses)
+                previousEndpoint.Endpoint.Status = previousEndpoint.Status;
+            throw;
+        }
 
-            builtContainerId = await _dockerService.BuildContainerAsync(
-                module.Id,
-                targetVersion.StoragePath,
-                targetVersion.ModuleEntryAssemblyFileName,
-                module.ContainerPort,
-                ct);
-            module.ContainerId = builtContainerId;
+        if (outcome == ModuleContainerReplacementOutcome.PreviousRestarted)
+        {
+            (module.ContainerId, module.CurrentVersion, module.Status) = previousState;
+            foreach (var previousEndpoint in previousEndpointStatuses)
+                previousEndpoint.Endpoint.Status = previousEndpoint.Status;
 
-            await _dockerService.RunContainerAsync(builtContainerId, ct);
-            await _dockerService.WaitUntilReadyAsync(builtContainerId, ct);
+            throw new InvalidOperationException(
+                $"The container for version '{targetVersion.Version}' failed to start. Version '{previousState.CurrentVersion}' is still active.");
+        }
+
+        if (module.ContainerId != previousState.ContainerId)
+            builtContainerId = module.ContainerId;
+
+        if (outcome == ModuleContainerReplacementOutcome.Started)
+        {
             module.Status = ModuleStatus.Running;
             ModuleEndpointExtension.ActivateCurrentVersionSubEndpoints(module);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+        else
         {
-            _logger.LogError(ex, "Failed to start rolled back container for module '{ModuleId}' (Version: '{Version}').", module.Id, targetVersion.Version);
             module.Status = ModuleStatus.Failed;
             ModuleEndpointExtension.DeactivateActiveSubEndpoints(module);
         }
@@ -371,6 +402,9 @@ public class ModuleVersionService : IModuleVersionService
             if (builtContainerId is not null)
                 await _dockerService.TryRemoveModuleContainerAsync(builtContainerId, module.Id);
 
+            if (previousState.Status == ModuleStatus.Running && !string.IsNullOrWhiteSpace(previousState.ContainerId))
+                await _moduleEndpointExtension.RestartReplacedContainerAsync(previousState.ContainerId, module.Id);
+
             (module.ContainerId, module.CurrentVersion, module.Status) = previousState;
             _context.Entry(module).State = EntityState.Unchanged;
 
@@ -383,12 +417,7 @@ public class ModuleVersionService : IModuleVersionService
             throw;
         }
 
-        if (!string.IsNullOrWhiteSpace(previousState.ContainerId) &&
-            previousState.ContainerId != module.ContainerId)
-        {
-            await _dockerService.TryRemoveModuleContainerAsync(previousState.ContainerId, module.Id);
-        }
-
+        await _moduleEndpointExtension.RemoveReplacedContainerAsync(module, previousState.ContainerId);
         _moduleEndpointExtension.SynchronizeReverseProxy(module);
         _logger.LogInformation("Rolled back module '{ModuleId}' to version '{Version}' (Status: {Status}).", moduleId, targetVersion.Version, module.Status);
         return module.ToModuleDetailDto();
@@ -483,7 +512,7 @@ public class ModuleVersionService : IModuleVersionService
             _context.ModuleEndpoints.RemoveRange(discoveredEndpoints);
         }
 
-        _directoryExtension.DeleteModuleDirectory(moduleVersion.StoragePath, moduleId);
+        _moduleStorage.DeleteDirectory(moduleVersion.StoragePath, moduleId);
 
         _context.ModuleVersions.Remove(moduleVersion);
         await _context.SaveChangesAsync(ct);

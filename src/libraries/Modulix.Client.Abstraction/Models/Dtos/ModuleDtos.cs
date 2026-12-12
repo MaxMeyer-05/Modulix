@@ -96,6 +96,11 @@ public class ModuleDetailDto : ModuleDto
 public class CreateModuleDto
 {
     /// <summary>
+    /// Optional Dockerfile template to use instead of the archive's Dockerfile.
+    /// </summary>
+    public int? DockerfileTemplateId { get; set; }
+
+    /// <summary>
     /// The display name of the module.
     /// </summary>
     /// <value>e.g., AnalyticsModule</value>

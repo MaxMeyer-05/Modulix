@@ -1,0 +1,19 @@
+@model Modulix.Web.ViewComponents.DockerfileTemplatePickerViewComponent.PickerModel
+<label>
+    <span>Dockerfile template</span>
+    <select name="DockerfileTemplateId">
+        <option value="">Use archive Dockerfile (or .NET 10 default)</option>
+        @if (Model.SelectedId is int selectedId && !Model.Templates.Any(template => template.Id == selectedId))
+        {
+            <option value="@selectedId" selected>Previously selected template (unavailable)</option>
+        }
+        @foreach (var template in Model.Templates)
+        {
+            <option value="@template.Id" selected="@(Model.SelectedId == template.Id)">@template.FileName</option>
+        }
+    </select>
+</label>
+@if (Model.Error is not null)
+{
+    <p class="module-field-hint" role="alert">@Model.Error</p>
+}

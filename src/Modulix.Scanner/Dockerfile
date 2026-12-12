@@ -5,7 +5,7 @@ COPY ["Modulix.Scanner.csproj", "./"]
 RUN dotnet restore "Modulix.Scanner.csproj"
 
 COPY . .
-RUN dotnet publish "Modulix.Scanner.csproj" -c Release --no-restore -o /app/publish /p:UseAppHost=false
+RUN dotnet publish "Modulix.Scanner.csproj" -c Release -f net10.0 --no-restore -o /app/publish /p:UseAppHost=false
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app

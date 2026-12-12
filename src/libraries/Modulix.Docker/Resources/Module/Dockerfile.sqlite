@@ -1,0 +1,7 @@
+FROM {{BASE_IMAGE}}
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-0 \
+    && rm -rf /var/lib/apt/lists/* && install -d -o "$APP_UID" /app/data
+COPY . .
+ENV ASPNETCORE_ENVIRONMENT=Production
+ENTRYPOINT ["dotnet", "{{ENTRY_DLL}}"]

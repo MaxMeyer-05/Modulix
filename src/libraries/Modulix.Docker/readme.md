@@ -1,16 +1,40 @@
 # Modulix - Docker
 
-Docker container management library for the Modulix framework.
+Docker client registration and container management services for the Modulix platform.
 
-## setup
+## Features
 
-To use the Modulix Docker library, add the following package reference to your project:
+- Build and manage module images and containers, including their network, persistent data mount, and resource statistics.
+- Provision the bundled Keycloak and PostgreSQL containers.
+- Connect to Docker or a compatible Podman socket.
+
+## Setup
+
+Reference the project directly, or add the package from a configured NuGet source:
 
 ```xml
-<PackageReference Include="Modulix.Docker" Version="1.2.0" />
+<PackageReference Include="Modulix.Docker" Version="2.0.0" />
 ```
 
+In an ASP.NET Core application, bind the Docker settings before registering the services:
+
+```csharp
+using Modulix.Docker;
+
+builder.Services.Configure<DockerSettings>(
+    builder.Configuration.GetSection(DockerSettings.SectionName));
+builder.Services.AddDockerServices();
+```
+
+`Docker:SocketUri` selects a custom daemon socket. When unset, the library uses `npipe://./pipe/docker_engine` on Windows and `unix:///var/run/docker.sock` elsewhere. The server also uses `Docker:MaxConcurrentScans` to limit scanner concurrency.
+
+The daemon must be able to access the host directories used for module build contexts and bind mounts. The module image template uses `mcr.microsoft.com/dotnet/aspnet:10.0`; its network and image are not configurable through `DockerSettings`.
+
 ## changelog
+
+### 2.0.0
+- Added Dockerfile template support for building module images, including configurable base image, entry assembly, and port placeholders.
+- Added multi-targeting for .NET 10 and .NET 11.
 
 ### 1.2.0
 - Added `ContainerStats` and `IDockerService.GetContainerStatsAsync` / `DockerService.GetContainerStatsAsync` to inspect live container CPU %, memory usage/limit (MiB), uptime, and exit code.

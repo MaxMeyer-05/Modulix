@@ -4,18 +4,21 @@ using Microsoft.Extensions.Options;
 using Modulix.Mappers;
 
 using Modulix.Client.Models.Dtos;
-using Modulix.Client.Models.Dtos.Query;
-
 using Modulix.Client.Models.Enums;
+using Modulix.Client.Models.Dtos.Query;
 
 using Modulix.Database.Entities;
 using Modulix.Database.DbContexts;
 
+using Modulix.Settings;
 using Modulix.Extensions;
-using Modulix.Docker.Services;
+
+using Modulix.Services.Interfaces;
+using Modulix.Services.Storage.Interfaces;
+
 using Modulix.Scanner.Interfaces;
 using Modulix.ReverseProxy.Services;
-using Modulix.Services.Interfaces;
+using Modulix.Docker.Services.Interfaces;
 
 namespace Modulix.Services;
 
@@ -40,17 +43,18 @@ public class ModuleService : IModuleService
     /// <summary>
     /// The Docker service.
     /// </summary>
-    private readonly IDockerService _dockerService;
+    private readonly IModuleDockerService _dockerService;
 
     /// <summary>
-    /// The shared module settings.
+    /// The shared storage settings.
     /// </summary>
-    private readonly ModuleSettings _options;
+    private readonly StorageSettings _options;
 
     /// <summary>
-    /// The directory extension for handling module directories and archives.
+    /// The module-specific storage service.
     /// </summary>
-    private readonly DirectoryExtension _directoryExtension;
+    private readonly IModuleStorageService _moduleStorage;
+    private readonly IDockerfileTemplateService _dockerfileTemplates;
 
     /// <summary>
     /// The module endpoint extension for validating and reconciling endpoints.
@@ -67,30 +71,33 @@ public class ModuleService : IModuleService
     /// </summary>
     /// <param name="context">The database context used by the service.</param>
     /// <param name="logger">The logger.</param>
-    /// <param name="options">The shared module settings.</param>
+    /// <param name="options">The shared storage settings.</param>
     /// <param name="dockerService">The Docker service.</param>
     /// <param name="endpointScanner">The module endpoint scanner.</param>
-    /// <param name="directoryExtension">The directory extension for handling module directories and archives.</param>
+    /// <param name="moduleStorage">The module-specific storage service.</param>
     /// <param name="moduleEndpointExtension">The extension for validating and reconciling module endpoints.</param>
     /// <param name="reverseProxyService">The reverse proxy service.</param>
+    /// <param name="dockerfileTemplates">The reusable Dockerfile template service.</param>
     public ModuleService(
         ServerContext context, 
         ILogger<ModuleService> logger,
-        IOptions<ModuleSettings> options,
-        IDockerService dockerService,
+        IOptions<StorageSettings> options,
+        IModuleDockerService dockerService,
         IModuleEndpointScanner endpointScanner,
-        DirectoryExtension directoryExtension,
+        IModuleStorageService moduleStorage,
         ModuleEndpointExtension moduleEndpointExtension,
-        IReverseProxyService reverseProxyService)
+        IReverseProxyService reverseProxyService,
+        IDockerfileTemplateService dockerfileTemplates)
     {
         _context = context;
         _logger = logger;
         _endpointScanner = endpointScanner;
         _dockerService = dockerService;
         _options = options.Value;
-        _directoryExtension = directoryExtension;
+        _moduleStorage = moduleStorage;
         _moduleEndpointExtension = moduleEndpointExtension;
         _reverseProxyService = reverseProxyService;
+        _dockerfileTemplates = dockerfileTemplates;
     }
     
     /// <inheritdoc/>
@@ -107,7 +114,7 @@ public class ModuleService : IModuleService
         if (module.Status == ModuleStatus.Running)
         {
             if (!string.IsNullOrWhiteSpace(module.ContainerId) &&
-                await _dockerService.IsContainerRunningAsync(module.ContainerId, ct))
+                await _dockerService.IsModuleRunningAsync(module.ContainerId, ct))
             {
                 throw new InvalidOperationException($"Module '{moduleId}' is already running.");
             }
@@ -137,7 +144,7 @@ public class ModuleService : IModuleService
 
         try
         {
-            _directoryExtension.EnsureModuleDataDirectory(module.Id);
+            _moduleStorage.EnsureModuleDataDirectory(module.Id);
             module.Status = ModuleStatus.Starting;
 
             if (string.IsNullOrWhiteSpace(module.ContainerId))
@@ -145,7 +152,7 @@ public class ModuleService : IModuleService
                 var currentVersion = module.Versions.FirstOrDefault(v => v.Version == module.CurrentVersion)
                     ?? throw new InvalidOperationException($"Storage path for module '{module.Id}' version '{module.CurrentVersion}' was not found.");
 
-                builtContainerId = await _dockerService.BuildContainerAsync(
+                builtContainerId = await _dockerService.BuildModuleContainerAsync(
                     module.Id,
                     currentVersion.StoragePath,
                     currentVersion.ModuleEntryAssemblyFileName,
@@ -154,7 +161,7 @@ public class ModuleService : IModuleService
                 module.ContainerId = builtContainerId;
             }
 
-            await _dockerService.RunContainerAsync(module.ContainerId, ct);
+            await _dockerService.RunModuleContainerAsync(module.ContainerId, ct);
             await _dockerService.WaitUntilReadyAsync(module.ContainerId, ct);
             module.Status = ModuleStatus.Running;
             ModuleEndpointExtension.ActivateCurrentVersionSubEndpoints(module);
@@ -211,7 +218,7 @@ public class ModuleService : IModuleService
 
         if (!string.IsNullOrWhiteSpace(module.ContainerId))
         {
-            await _dockerService.StopContainerAsync(module.ContainerId, ct);
+            await _dockerService.StopModuleContainerAsync(module.ContainerId, ct);
         }
 
         module.Status = ModuleStatus.Stopped;
@@ -250,7 +257,10 @@ public class ModuleService : IModuleService
         module.CurrentVersion = normalizedVersion;
 
         // Prepare the target path for extracting the module file
-        var targetPath = await _directoryExtension.CreateModuleTargetPathAsync(module.Id, normalizedVersion, dto.ModuleFile, ct);
+        var dockerfileTemplate = dto.DockerfileTemplateId is int templateId
+            ? await _dockerfileTemplates.ReadContentAsync(templateId, ct)
+            : null;
+        var targetPath = await _moduleStorage.CreateModuleTargetPathAsync(module.Id, normalizedVersion, dto.ModuleFile, ct, dockerfileTemplate);
 
         // Create the initial version entry for the module
         var initialVersion = new ModuleVersion
@@ -303,8 +313,8 @@ public class ModuleService : IModuleService
         }
         catch
         {
-            _directoryExtension.DeleteModuleDirectory(initialVersion.StoragePath, module.Id);
-            _directoryExtension.DeleteModuleDataDirectory(module.Id);
+            _moduleStorage.DeleteDirectory(initialVersion.StoragePath, module.Id);
+            _moduleStorage.DeleteModuleDataDirectory(module.Id);
             throw;
         }
 
@@ -321,7 +331,7 @@ public class ModuleService : IModuleService
             }
             else
             {
-                discrepancyReport = await _moduleEndpointExtension.CreateEndpointDiscrepancyReportAsync(module, scanResponse.Result!.DiscoveredEndpoints, ct);
+                discrepancyReport = await _moduleEndpointExtension.CreateEndpointDiscrepancyReportAsync(module, scanResponse.Result!.DiscoveredEndpoints, ct: ct);
             }
         }
         catch
@@ -331,8 +341,8 @@ public class ModuleService : IModuleService
             if (string.IsNullOrWhiteSpace(module.ContainerId) ||
                 await _dockerService.TryRemoveModuleContainerAsync(module.ContainerId, module.Id))
             {
-                _directoryExtension.DeleteModuleDirectory(initialVersion.StoragePath, module.Id);
-                _directoryExtension.DeleteModuleDataDirectory(module.Id);
+                _moduleStorage.DeleteDirectory(initialVersion.StoragePath, module.Id);
+                _moduleStorage.DeleteModuleDataDirectory(module.Id);
             }
 
             _context.Entry(module).State = EntityState.Detached;
@@ -385,18 +395,18 @@ public class ModuleService : IModuleService
 
         if (!string.IsNullOrEmpty(module.ContainerId))
         {
-            await _dockerService.RemoveContainerAsync(module.ContainerId, module.Id, ct);
+            await _dockerService.RemoveModuleContainerAsync(module.ContainerId, module.Id, ct);
         }
 
         foreach (var version in module.Versions)
         {
-            _directoryExtension.DeleteModuleDirectory(version.StoragePath, moduleId);
+            _moduleStorage.DeleteDirectory(version.StoragePath, moduleId);
         }
 
-        _directoryExtension.DeleteModuleDataDirectory(moduleId);
+        _moduleStorage.DeleteModuleDataDirectory(moduleId);
 
-        var moduleBaseDirectory = Path.Combine(_options.StorageBasePath, moduleId.ToString());
-        _directoryExtension.DeleteModuleDirectory(moduleBaseDirectory, moduleId);
+        var moduleBaseDirectory = Path.Combine(_options.StorageBasePath, "modules", moduleId.ToString());
+        _moduleStorage.DeleteDirectory(moduleBaseDirectory, moduleId);
 
         _context.Modules.Remove(module);
         _context.ModuleEndpoints.RemoveRange(module.SubEndpoints);
@@ -473,7 +483,7 @@ public class ModuleService : IModuleService
         if (string.IsNullOrWhiteSpace(module.ContainerId))
             return new ModuleStatsDto();
 
-        var stats = await _dockerService.GetContainerStatsAsync(module.ContainerId, ct);
+        var stats = await _dockerService.GetModuleStatsAsync(module.ContainerId, ct);
         return stats.ToModuleStatsDto();
     }
 
@@ -500,7 +510,7 @@ public class ModuleService : IModuleService
         foreach (var module in modules.Where(m => m.Status == ModuleStatus.Running))
         {
             var isRunning = !string.IsNullOrWhiteSpace(module.ContainerId)
-                && await _dockerService.IsContainerRunningAsync(module.ContainerId, ct);
+                && await _dockerService.IsModuleRunningAsync(module.ContainerId, ct);
 
             if (!isRunning)
             {

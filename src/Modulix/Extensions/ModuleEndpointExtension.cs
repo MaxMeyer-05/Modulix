@@ -4,7 +4,7 @@ using Modulix.Database.Entities;
 using Modulix.Client.Models.Dtos;
 using Modulix.Client.Models.Enums;
 
-using Modulix.Docker.Services;
+using Modulix.Docker.Services.Interfaces;
 using Modulix.Mappers;
 using Modulix.ReverseProxy.Services;
 
@@ -20,10 +20,11 @@ public class ModuleEndpointExtension
     /// </summary>
     private static readonly string[] ReservedBasePaths =
     [
-        "api/modules-management",
-        "api/version-management",
-        "api/endpoint-management",
-        "api/scanner-management",
+        "api/v1/modules",
+        "api/v1/module-versions",
+        "api/v1/endpoints",
+        "api/v1/scanner",
+        "api/v1/dockerfiles",
         "swagger",
         "openapi"
     ];
@@ -41,7 +42,7 @@ public class ModuleEndpointExtension
     /// <summary>
     /// The Docker service used to provision module containers.
     /// </summary>
-    private readonly IDockerService _dockerService;
+    private readonly IModuleDockerService _dockerService;
 
     /// <summary>
     /// The reverse proxy service used to synchronize module routing configurations.
@@ -58,7 +59,7 @@ public class ModuleEndpointExtension
     public ModuleEndpointExtension(
         ServerContext context,
         ILogger<ModuleEndpointExtension> logger,
-        IDockerService dockerService,
+        IModuleDockerService dockerService,
         IReverseProxyService reverseProxyService)
     {
         _context = context;
@@ -176,11 +177,16 @@ public class ModuleEndpointExtension
     /// </summary>
     /// <param name="module">The module entity containing the initially defined endpoints.</param>
     /// <param name="discoveredEndpoints">The list of endpoints discovered for the module.</param>
+    /// <param name="previousVersion">
+    /// The version served by the module's currently running container. When set, that container is restarted
+    /// and the module is switched back to this version if the replacement container fails to start.
+    /// </param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A discrepancy report, or null if no discrepancies were found.</returns>
     public async Task<SubEndpointDiscrepancyReportDto?> CreateEndpointDiscrepancyReportAsync(
         Module module,
         List<DiscoveredSubEndpointDto> discoveredEndpoints,
+        string? previousVersion = null,
         CancellationToken ct = default)
     {
         var currentVersion = module.Versions.FirstOrDefault(v => v.Version == module.CurrentVersion)
@@ -269,33 +275,169 @@ public class ModuleEndpointExtension
             }
         }
 
+        var previousContainerId = module.ContainerId;
         if (module.Status == ModuleStatus.Created)
         {
-            try
+            module.Status = ModuleStatus.Starting;
+            var outcome = await ReplaceModuleContainerAsync(module, currentVersion, previousVersion is not null, ct);
+            switch (outcome)
             {
-                module.Status = ModuleStatus.Starting;
-                var containerId = await _dockerService.BuildContainerAsync(
-                    module.Id,
-                    currentVersion.StoragePath,
-                    currentVersion.ModuleEntryAssemblyFileName,
-                    module.ContainerPort,
-                    ct);
-                module.ContainerId = containerId;
-                await _dockerService.RunContainerAsync(containerId, ct);
-                await _dockerService.WaitUntilReadyAsync(containerId, ct);
-                module.Status = ModuleStatus.Running;
-                ActivateCurrentVersionSubEndpoints(module);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to provision Docker container for module {ModuleId}.", module.Id);
-                module.Status = ModuleStatus.Failed;
-                DeactivateActiveSubEndpoints(module);
+                case ModuleContainerReplacementOutcome.Started:
+                    module.Status = ModuleStatus.Running;
+                    ActivateCurrentVersionSubEndpoints(module);
+                    break;
+                case ModuleContainerReplacementOutcome.PreviousRestarted:
+                    module.CurrentVersion = previousVersion!;
+                    module.Status = ModuleStatus.Running;
+                    ActivateCurrentVersionSubEndpoints(module);
+                    break;
+                default:
+                    module.Status = ModuleStatus.Failed;
+                    DeactivateActiveSubEndpoints(module);
+                    break;
             }
         }
 
         await _context.SaveChangesAsync(ct);
+        await RemoveReplacedContainerAsync(module, previousContainerId);
         SynchronizeReverseProxy(module);
         return report;
     }
+
+    /// <summary>
+    /// Builds and starts a container for <paramref name="version"/>, replacing the module's current container.
+    /// The previous container is stopped before the new one starts because both bind the same host port.
+    /// It is restarted if requested and the replacement fails; otherwise it is left stopped so the caller
+    /// can remove it with <see cref="RemoveReplacedContainerAsync"/> once the new state has been persisted.
+    /// </summary>
+    /// <param name="module">The module whose container is replaced; <see cref="Module.ContainerId"/> is updated.</param>
+    /// <param name="version">The module version to run.</param>
+    /// <param name="restartPreviousOnFailure">Whether the previous container should be restarted if the replacement fails.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>The outcome of the replacement.</returns>
+    public async Task<ModuleContainerReplacementOutcome> ReplaceModuleContainerAsync(
+        Module module,
+        ModuleVersion version,
+        bool restartPreviousOnFailure,
+        CancellationToken ct = default)
+    {
+        var previousContainerId = module.ContainerId;
+        var hasPrevious = !string.IsNullOrWhiteSpace(previousContainerId);
+        string? candidateId = null;
+        var previousStopped = false;
+
+        try
+        {
+            candidateId = await _dockerService.BuildModuleContainerAsync(
+                module.Id,
+                version.StoragePath,
+                version.ModuleEntryAssemblyFileName,
+                module.ContainerPort,
+                ct);
+
+            if (hasPrevious)
+            {
+                await _dockerService.StopModuleContainerAsync(previousContainerId!, ct);
+                previousStopped = true;
+            }
+
+            module.ContainerId = candidateId;
+            await _dockerService.RunModuleContainerAsync(candidateId, ct);
+            await _dockerService.WaitUntilReadyAsync(candidateId, ct);
+        }
+        catch (Exception ex)
+        {
+            var canceled = ex is OperationCanceledException && ct.IsCancellationRequested;
+            if (!canceled)
+                _logger.LogError(ex, "Failed to start container for module {ModuleId} (Version: {Version}).", module.Id, version.Version);
+
+            if (hasPrevious && (restartPreviousOnFailure || canceled))
+            {
+                if (candidateId is not null)
+                    await _dockerService.TryRemoveModuleContainerAsync(candidateId, module.Id);
+
+                var restarted = !previousStopped || await TryRestartContainerAsync(previousContainerId!, module.Id);
+
+                // Without a running previous container, a later start rebuilds the current version from scratch.
+                module.ContainerId = restarted ? previousContainerId : null;
+                if (canceled)
+                    throw;
+
+                return restarted
+                    ? ModuleContainerReplacementOutcome.PreviousRestarted
+                    : ModuleContainerReplacementOutcome.Failed;
+            }
+
+            if (canceled)
+                throw;
+
+            module.ContainerId = candidateId ?? previousContainerId;
+            return ModuleContainerReplacementOutcome.Failed;
+        }
+
+        return ModuleContainerReplacementOutcome.Started;
+    }
+
+    /// <summary>
+    /// Removes the container that was replaced by <see cref="ReplaceModuleContainerAsync"/>, if any.
+    /// </summary>
+    /// <param name="module">The module whose current container replaced <paramref name="previousContainerId"/>.</param>
+    /// <param name="previousContainerId">The container that was active before the replacement.</param>
+    public async Task RemoveReplacedContainerAsync(Module module, string? previousContainerId)
+    {
+        if (!string.IsNullOrWhiteSpace(previousContainerId) && previousContainerId != module.ContainerId)
+            await _dockerService.TryRemoveModuleContainerAsync(previousContainerId, module.Id);
+    }
+
+    /// <summary>
+    /// Restarts a container that was stopped by <see cref="ReplaceModuleContainerAsync"/> after the new state could not be persisted.
+    /// </summary>
+    /// <param name="containerId">The container to restart.</param>
+    /// <param name="moduleId">The owning module ID, used for logging.</param>
+    /// <returns><see langword="true"/> if the container is running again; otherwise <see langword="false"/>.</returns>
+    public Task<bool> RestartReplacedContainerAsync(string containerId, Guid moduleId)
+        => TryRestartContainerAsync(containerId, moduleId);
+
+    /// <summary>
+    /// Attempts to start a previously stopped container and waits until it is ready.
+    /// </summary>
+    /// <param name="containerId">The container to restart.</param>
+    /// <param name="moduleId">The owning module ID, used for logging.</param>
+    /// <returns><see langword="true"/> if the container is running again; otherwise <see langword="false"/>.</returns>
+    private async Task<bool> TryRestartContainerAsync(string containerId, Guid moduleId)
+    {
+        try
+        {
+            await _dockerService.RunModuleContainerAsync(containerId, CancellationToken.None);
+            await _dockerService.WaitUntilReadyAsync(containerId, CancellationToken.None);
+            _logger.LogWarning("Restarted previous container {ContainerId} for module {ModuleId} after a failed replacement.", containerId, moduleId);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to restart previous container {ContainerId} for module {ModuleId}.", containerId, moduleId);
+            return false;
+        }
+    }
+}
+
+/// <summary>
+/// Describes the result of <see cref="ModuleEndpointExtension.ReplaceModuleContainerAsync"/>.
+/// </summary>
+public enum ModuleContainerReplacementOutcome
+{
+    /// <summary>
+    /// The new container is running.
+    /// </summary>
+    Started,
+
+    /// <summary>
+    /// The new container failed and the previous container was restarted.
+    /// </summary>
+    PreviousRestarted,
+
+    /// <summary>
+    /// The new container failed; the previous container, if any, is stopped.
+    /// </summary>
+    Failed
 }

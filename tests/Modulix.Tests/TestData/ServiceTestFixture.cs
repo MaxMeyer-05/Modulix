@@ -13,10 +13,14 @@ using Modulix.Client.Models.Enums;
 using Modulix.Database.DbContexts;
 using Modulix.Database.Entities;
 using Modulix.Docker.Models;
-using Modulix.Docker.Services;
+using Modulix.Docker.Services.Interfaces;
 using Modulix.Extensions;
 using Modulix.ReverseProxy.Services;
 using Modulix.Scanner.Interfaces;
+using Modulix.Services;
+using Modulix.Services.Storage;
+using Modulix.Services.Storage.Interfaces;
+using Modulix.Settings;
 
 namespace Modulix.Tests.TestData;
 
@@ -32,10 +36,13 @@ public abstract class ServiceTestBase : IDisposable
     protected readonly FakeDockerService _dockerService;
     protected readonly ReverseProxyService _reverseProxyService;
     protected readonly FailingSaveInterceptor _saveInterceptor = new();
-    protected readonly DirectoryExtension _directoryExtension;
+    protected readonly IModuleStorageService _directoryExtension;
+    protected readonly DockerfileTemplateService _dockerfileTemplates;
     protected readonly ModuleEndpointExtension _moduleEndpointExtension;
     protected readonly ModuleVersionExtension _moduleVersionExtension;
     protected readonly IOptions<ModuleSettings> _moduleOptions;
+    protected readonly IOptions<StorageSettings> _storageOptions;
+    protected string ModuleStoragePath => Path.Combine(_storageOptions.Value.StorageBasePath, "modules");
 
     protected ServiceTestBase()
     {
@@ -53,15 +60,21 @@ public abstract class ServiceTestBase : IDisposable
         _testRootDirectory = Path.Combine(Path.GetTempPath(), "Modulix_Tests_" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_testRootDirectory);
 
-        _moduleOptions = Options.Create(new ModuleSettings
+        _moduleOptions = Options.Create(new ModuleSettings());
+        _storageOptions = Options.Create(new StorageSettings
         {
-            StorageBasePath = Path.Combine(_testRootDirectory, "storage", "modules")
+            StorageBasePath = Path.Combine(_testRootDirectory, "storage")
         });
 
         _endpointScanner = new FakeModuleEndpointScanner();
         _dockerService = new FakeDockerService();
         _reverseProxyService = new ReverseProxyService(NullLogger<ReverseProxyService>.Instance);
-        _directoryExtension = new DirectoryExtension(NullLogger<DirectoryExtension>.Instance, _moduleOptions);
+        var storageService = new StorageService(_storageOptions, NullLogger<StorageService>.Instance);
+        var templateStorageType = typeof(StorageService).Assembly.GetType(
+            "Modulix.Services.Storage.DockerfileTemplateStorageService", throwOnError: true)!;
+        var templateStorage = (IDockerfileTemplateStorageService)Activator.CreateInstance(templateStorageType, storageService)!;
+        _dockerfileTemplates = new DockerfileTemplateService(NullLogger<DockerfileTemplateService>.Instance, _context, templateStorage);
+        _directoryExtension = new ModuleStorageService(NullLogger<ModuleStorageService>.Instance, _moduleOptions, storageService);
         _moduleVersionExtension = new ModuleVersionExtension(_moduleOptions, _context, NullLogger<ModuleVersionExtension>.Instance);
         _moduleEndpointExtension = new ModuleEndpointExtension(
             _context,
@@ -158,9 +171,7 @@ public abstract class ServiceTestBase : IDisposable
 
     protected void AssertNoStoredModuleDirectories()
     {
-        var modulesStorageDirectory = Path.Combine(_testRootDirectory, "storage", "modules");
-        Assert.True(Directory.Exists(modulesStorageDirectory));
-        Assert.Empty(Directory.EnumerateDirectories(modulesStorageDirectory));
+        Assert.False(Directory.Exists(ModuleStoragePath));
     }
 
     private static int FindCentralDirectoryOffset(byte[] archiveBytes)
@@ -225,9 +236,9 @@ public sealed class FakeModuleEndpointScanner : IModuleEndpointScanner
 }
 
 /// <summary>
-/// Configurable in-memory test double for <see cref="IDockerService"/>.
+/// Configurable in-memory test double for <see cref="IModuleDockerService"/>.
 /// </summary>
-public sealed class FakeDockerService : IDockerService
+public sealed class FakeDockerService : IModuleDockerService
 {
     public List<string> RemovedContainerIds { get; } = [];
     public List<string> Calls { get; } = [];
@@ -247,12 +258,14 @@ public sealed class FakeDockerService : IDockerService
     public Exception? BuildException { get; set; }
     public Exception? StartException { get; set; }
     public Exception? ReadinessException { get; set; }
+    /// <summary>When set, start and readiness exceptions only apply to this container.</summary>
+    public string? FailingContainerId { get; set; }
     public Exception? RemoveException { get; set; }
     public Exception? LogsException { get; set; }
     public Func<Task>? BeforeReady { get; set; }
     public Func<string, Task>? BeforeRemove { get; set; }
 
-    public Task<string> BuildContainerAsync(Guid moduleId, string storagePath, string entryDllName, int containerPort, CancellationToken ct = default)
+    public Task<string> BuildModuleContainerAsync(Guid moduleId, string storagePath, string entryDllName, int containerPort, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         Calls.Add("build");
@@ -263,11 +276,11 @@ public sealed class FakeDockerService : IDockerService
         return Task.FromResult("replacement-container");
     }
 
-    public Task RunContainerAsync(string containerId, CancellationToken ct = default)
+    public Task RunModuleContainerAsync(string containerId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         Calls.Add("start");
-        if (StartException is not null)
+        if (StartException is not null && (FailingContainerId is null || FailingContainerId == containerId))
             throw StartException;
         return Task.CompletedTask;
     }
@@ -278,18 +291,18 @@ public sealed class FakeDockerService : IDockerService
         if (BeforeReady is not null)
             await BeforeReady();
         ct.ThrowIfCancellationRequested();
-        if (ReadinessException is not null)
+        if (ReadinessException is not null && (FailingContainerId is null || FailingContainerId == containerId))
             throw ReadinessException;
     }
 
-    public Task StopContainerAsync(string containerId, CancellationToken ct = default)
+    public Task StopModuleContainerAsync(string containerId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         Calls.Add("stop:" + containerId);
         return Task.CompletedTask;
     }
 
-    public async Task RemoveContainerAsync(string containerId, Guid moduleId, CancellationToken ct = default)
+    public async Task RemoveModuleContainerAsync(string containerId, Guid containerName, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         Calls.Add("remove:" + containerId);
@@ -300,12 +313,12 @@ public sealed class FakeDockerService : IDockerService
             throw RemoveException;
     }
 
-    public async Task<bool> TryRemoveModuleContainerAsync(string containerId, Guid moduleId)
+    public async Task<bool> TryRemoveModuleContainerAsync(string containerId, Guid containerName, CancellationToken ct = default)
     {
         using var cleanupCts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         try
         {
-            await RemoveContainerAsync(containerId, moduleId, cleanupCts.Token);
+            await RemoveModuleContainerAsync(containerId, containerName, cleanupCts.Token);
             return true;
         }
         catch
@@ -314,22 +327,13 @@ public sealed class FakeDockerService : IDockerService
         }
     }
 
-    public Task<bool> IsContainerRunningAsync(string containerId, CancellationToken ct = default)
+    public Task<bool> IsModuleRunningAsync(string containerId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         return Task.FromResult(IsContainerRunning);
     }
 
-    public Task<string> GetContainerLogsAsync(string containerId, int? tail = null, CancellationToken ct = default)
-    {
-        ct.ThrowIfCancellationRequested();
-        Calls.Add($"logs:{containerId}:{tail?.ToString() ?? "all"}");
-        if (LogsException is not null)
-            throw LogsException;
-        return Task.FromResult(ContainerLogsResult);
-    }
-
-    public Task<ContainerStats> GetContainerStatsAsync(string containerId, CancellationToken ct = default)
+    public Task<ContainerStats> GetModuleStatsAsync(string containerId, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
         Calls.Add($"stats:{containerId}");
