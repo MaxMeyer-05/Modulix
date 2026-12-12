@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 
 using Modulix.Client.Clients;
@@ -21,6 +22,8 @@ internal partial class ModulixApi : IModuleVersionClient
 
         if (dto.Changelog is not null)
             content.Add(new StringContent(dto.Changelog), nameof(dto.Changelog));
+        if (dto.DockerfileTemplateId is int templateId)
+            content.Add(new StringContent(templateId.ToString(CultureInfo.InvariantCulture)), nameof(dto.DockerfileTemplateId));
 
         content.Add(new StreamContent(dto.ModuleFile.OpenReadStream()),
             nameof(dto.ModuleFile), Path.GetFileName(dto.ModuleFile.FileName));

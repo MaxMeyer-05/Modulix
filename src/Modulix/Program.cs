@@ -16,8 +16,8 @@ using Modulix.Services.Interfaces;
 using Modulix.Docker;
 using Modulix.Docker.Services.Interfaces;
 
-using Modulix;
 using Modulix.Mappers;
+using Modulix.Settings;
 using Modulix.Extensions;
 using Modulix.Infrastructure;
 
@@ -27,6 +27,8 @@ using Modulix.ReverseProxy;
 using Modulix.ReverseProxy.Services;
 
 using Modulix.Client.Models.Enums;
+using Modulix.Services.Storage;
+using Modulix.Services.Storage.Interfaces;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -35,6 +37,11 @@ builder.Host.UseSerilog((context, services, configuration) => configuration
 
 builder.Services.AddOptions<ModuleSettings>()
     .Bind(builder.Configuration.GetSection(ModuleSettings.SectionName))
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+
+builder.Services.AddOptions<StorageSettings>()
+    .Bind(builder.Configuration.GetSection(StorageSettings.SectionName))
     .ValidateDataAnnotations()
     .PostConfigure<IHostEnvironment>((options, env) =>
     {
@@ -60,7 +67,9 @@ builder.Services.AddOptions<AuthorizationSettings>()
         }
     });
 
-builder.Services.AddScoped<DirectoryExtension>();
+builder.Services.AddScoped<IStorageService, StorageService>();
+builder.Services.AddScoped<IModuleStorageService, ModuleStorageService>();
+builder.Services.AddScoped<IDockerfileTemplateStorageService, DockerfileTemplateStorageService>();
 builder.Services.AddScoped<ModuleVersionExtension>();
 builder.Services.AddScoped<ModuleEndpointExtension>();
 
@@ -68,6 +77,7 @@ builder.Services.AddScoped<IModuleService, ModuleService>();
 builder.Services.AddScoped<IScannerService, ScannerService>();
 builder.Services.AddScoped<ISubEndpointService, SubEndpointService>();
 builder.Services.AddScoped<IModuleVersionService, ModuleVersionService>();
+builder.Services.AddScoped<IDockerfileTemplateService, DockerfileTemplateService>();
 
 builder.Services.AddSingleton<IModuleEndpointScanner, ModuleEndpointScanner>();
 

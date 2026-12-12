@@ -1,0 +1,186 @@
+@page "/dockerfile-templates"
+@model IndexModel
+@using System.Globalization
+@{
+    ViewData["Title"] = "Dockerfile templates";
+    const string placeholders = "{{BASE_IMAGE}}, {{ENTRY_DLL}} and {{PORT}}";
+}
+@section Styles {
+    <link rel="stylesheet" href="~/css/modules.css" asp-append-version="true" />
+}
+
+@functions {
+    private bool IsActive(string dialogId) => Model.ActiveDialogId == dialogId;
+}
+
+@{
+    void RenderActionError(string dialogId)
+    {
+        if (IsActive(dialogId) && Model.ActionError is { } error)
+        {
+            <div class="module-form-error" role="alert">
+                <strong>@error.Title</strong>
+                @if (error.StatusCode is { } statusCode)
+                {
+                    <span class="module-code">HTTP @statusCode</span>
+                }
+                <p>@error.Description</p>
+            </div>
+        }
+    }
+}
+
+<div class="page modules-page templates-page">
+    <header class="page-header">
+        <div class="page-header-main">
+            <h1 class="page-title">Dockerfile templates</h1>
+            <p class="page-description">Manage reusable build instructions for module uploads.</p>
+        </div>
+        <div class="page-header-actions">
+            <button class="module-button module-button-primary" type="button" data-dialog-open="@IndexModel.CreateDialogId">
+                <i data-lucide="plus" aria-hidden="true"></i><span>Add template</span>
+            </button>
+        </div>
+    </header>
+
+    <div class="page-content">
+        @if (Model.LoadError is { } loadError)
+        {
+            <partial name="_ErrorState" model='new PageErrorStateModel("Dockerfile templates could not be loaded") { Description = loadError }' />
+        }
+
+        @if (Model.ListLoaded)
+        {
+            <p class="module-result-count" role="status">@Model.Templates.Count templates</p>
+            <div class="module-card-grid">
+                @foreach (var template in Model.Templates)
+                {
+                    var contentDialogId = $"template-content-{template.Id}";
+                    <article class="module-card template-card">
+                        <div class="module-card-heading template-card-heading">
+                            <span class="module-symbol"><i data-lucide="@(template.IsBuiltIn ? "package" : "file-code-2")" aria-hidden="true"></i></span>
+                            <h2>@template.FileName</h2>
+                            <span class="ui-badge @(template.IsBuiltIn ? "badge-healthy" : "badge-pending")">@(template.IsBuiltIn ? "Built-in" : "Custom")</span>
+                        </div>
+                        <p class="module-description @(string.IsNullOrWhiteSpace(template.Description) ? "module-description-empty" : "")">@(string.IsNullOrWhiteSpace(template.Description) ? "No description provided." : template.Description)</p>
+                        <dl class="module-card-facts template-card-facts">
+                            <div><dt>Template ID</dt><dd class="module-code">@template.Id</dd></div>
+                            <div><dt>Updated</dt><dd>@(template.IsBuiltIn ? "Bundled" : template.UpdatedAt.ToString("MMM d, yyyy", CultureInfo.InvariantCulture))</dd></div>
+                        </dl>
+                        <div class="module-card-footer template-card-actions">
+                            <button class="module-button module-button-compact" type="button" data-dialog-open="@contentDialogId" data-template-content-url="@Url.Page("/DockerfileTemplates/Index", "Content", new { id = template.Id })">
+                                <i data-lucide="eye" aria-hidden="true"></i><span>View Dockerfile</span>
+                            </button>
+                            @if (!template.IsBuiltIn)
+                            {
+                                <span class="template-card-action-group">
+                                    <button class="module-button module-button-compact" type="button" data-dialog-open="@IndexModel.EditDialogId(template.Id)">
+                                        <i data-lucide="pencil" aria-hidden="true"></i><span>Edit</span>
+                                    </button>
+                                    <button class="module-button module-button-compact module-button-danger" type="button" data-dialog-open="@IndexModel.DeleteDialogId(template.Id)">
+                                        <i data-lucide="trash-2" aria-hidden="true"></i><span>Delete</span>
+                                    </button>
+                                </span>
+                            }
+                        </div>
+                    </article>
+
+                    var contentHeader = new DialogHeaderModel($"{contentDialogId}-heading", template.FileName, "file-code-2", "Placeholders are replaced when a module is built.");
+                    <dialog class="dialog dialog--lg" id="@contentDialogId" closedby="closerequest" aria-labelledby="@contentHeader.HeadingId">
+                        <partial name="_DialogHeader" model="contentHeader" />
+                        <div class="dialog-layout">
+                            <div class="dialog-body">
+                                <pre class="template-content" data-template-content tabindex="0" aria-label="Dockerfile content" aria-busy="true">Loading...</pre>
+                            </div>
+                            <div class="dialog-footer">
+                                <button class="ui-button" type="button" data-dialog-close>Close</button>
+                            </div>
+                        </div>
+                    </dialog>
+
+                    if (!template.IsBuiltIn)
+                    {
+                        var editId = IndexModel.EditDialogId(template.Id);
+                        var editing = IsActive(editId) ? Model.UpdateInput : null;
+                        var editHeader = new DialogHeaderModel($"{editId}-heading", "Edit template", "pencil", template.FileName);
+                        <dialog class="dialog dialog--md" id="@editId" data-open-on-load="@(IsActive(editId) ? "true" : "false")" closedby="closerequest" aria-labelledby="@editHeader.HeadingId">
+                            <partial name="_DialogHeader" model="editHeader" />
+                            <form class="dialog-layout" method="post" asp-page-handler="Update" asp-route-id="@template.Id" enctype="multipart/form-data" data-submit-label="Saving...">
+                                <div class="dialog-body">
+                                    @{ RenderActionError(editId); }
+                                    <fieldset class="module-form-fields">
+                                        <label><span>Name <span class="required-mark">*</span></span><input class="ui-input" name="FileName" value="@(editing?.FileName ?? template.FileName)" required maxlength="100" autofocus /></label>
+                                        <label>Description<textarea class="ui-input" name="Description" maxlength="500" rows="3">@(editing is null ? template.Description : editing.Description)</textarea></label>
+                                        <span class="module-field-label">Replacement Dockerfile <span class="module-optional-label">(optional)</span></span>
+                                        <label class="module-upload" data-file-upload>
+                                            <i data-lucide="upload" aria-hidden="true"></i>
+                                            <strong>Choose a Dockerfile</strong>
+                                            <span class="module-field-hint">Leave empty to keep the current Dockerfile. Max. 1 MiB.</span>
+                                            <span class="module-upload-file" data-file-details role="status">No file selected</span>
+                                            <input name="Content" type="file" aria-label="Replacement Dockerfile" />
+                                        </label>
+                                    </fieldset>
+                                </div>
+                                <div class="dialog-footer">
+                                    <partial name="_DialogCancelButton" />
+                                    <button class="ui-button ui-button-primary" type="submit"><i data-lucide="save" aria-hidden="true"></i><span>Save</span></button>
+                                </div>
+                            </form>
+                        </dialog>
+
+                        var deleteId = IndexModel.DeleteDialogId(template.Id);
+                        var deleteHeader = new DialogHeaderModel($"{deleteId}-heading", "Delete template?", "trash-2");
+                        <dialog class="dialog dialog--sm dialog--danger" id="@deleteId" data-open-on-load="@(IsActive(deleteId) ? "true" : "false")" closedby="closerequest" aria-labelledby="@deleteHeader.HeadingId" aria-describedby="@deleteId-description">
+                            <partial name="_DialogHeader" model="deleteHeader" />
+                            <form class="dialog-layout" method="post" asp-page-handler="Delete" asp-route-id="@template.Id">
+                                <input type="hidden" name="name" value="@template.FileName" />
+                                <div class="dialog-body">
+                                    @{ RenderActionError(deleteId); }
+                                    <p class="dialog-description" id="@deleteId-description">Permanently delete <strong>@template.FileName</strong>? Existing modules keep their built images, but new uploads can no longer use this template. This cannot be undone.</p>
+                                </div>
+                                <div class="dialog-footer">
+                                    <partial name="_DialogCancelButton" />
+                                    <button class="ui-button ui-button-danger" type="submit" autofocus><i data-lucide="trash-2" aria-hidden="true"></i><span>Delete template</span></button>
+                                </div>
+                            </form>
+                        </dialog>
+                    }
+                }
+            </div>
+        }
+    </div>
+
+    @{ var createHeader = new DialogHeaderModel("template-create-heading", "Add template", "file-plus-2", "Upload a Dockerfile up to 1 MiB."); }
+    <dialog class="dialog dialog--md" id="@IndexModel.CreateDialogId" data-open-on-load="@(IsActive(IndexModel.CreateDialogId) ? "true" : "false")" closedby="closerequest" aria-labelledby="@createHeader.HeadingId">
+        <partial name="_DialogHeader" model="createHeader" />
+        <form class="dialog-layout" method="post" asp-page-handler="Create" enctype="multipart/form-data" data-submit-label="Uploading...">
+            <div class="dialog-body">
+                @{ RenderActionError(IndexModel.CreateDialogId); }
+                <fieldset class="module-form-fields">
+                    <label><span>Name <span class="required-mark">*</span></span><input class="ui-input" name="FileName" value="@Model.CreateInput?.FileName" required maxlength="100" placeholder=".NET 10 Alpine" autofocus /></label>
+                    <label>Description<textarea class="ui-input" name="Description" maxlength="500" rows="3" placeholder="Optional description">@Model.CreateInput?.Description</textarea></label>
+                    <span class="module-field-label">Dockerfile <span class="required-mark">*</span></span>
+                    <label class="module-upload" data-file-upload>
+                        <i data-lucide="upload" aria-hidden="true"></i>
+                        <strong>Choose a Dockerfile</strong>
+                        <span class="module-field-hint">Available placeholders: <code>@placeholders</code></span>
+                        <span class="module-upload-file" data-file-details role="status">No file selected</span>
+                        <input name="Content" type="file" aria-label="Dockerfile" required />
+                    </label>
+                    @if (IsActive(IndexModel.CreateDialogId))
+                    {
+                        <p class="module-field-hint">For security, select the Dockerfile again after a failed submission.</p>
+                    }
+                </fieldset>
+            </div>
+            <div class="dialog-footer">
+                <partial name="_DialogCancelButton" />
+                <button class="ui-button ui-button-primary" type="submit"><i data-lucide="plus" aria-hidden="true"></i><span>Create</span></button>
+            </div>
+        </form>
+    </dialog>
+</div>
+
+@section Scripts {
+    <script src="~/js/dockerfile-templates.js" asp-append-version="true"></script>
+}

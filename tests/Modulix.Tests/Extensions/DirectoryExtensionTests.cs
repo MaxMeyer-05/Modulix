@@ -5,25 +5,32 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
-using Modulix.Extensions;
+using Modulix.Docker.Models;
+using Modulix.Services.Storage;
+using Modulix.Settings;
 
-namespace Modulix.Tests.Extensions;
+namespace Modulix.Tests.Services.Storage;
 
-[Trait("Category", "Extensions")]
-[Trait("SubCategory", "DirectoryExtension")]
-public class DirectoryExtensionTests : IDisposable
+[Trait("Category", "Services")]
+[Trait("SubCategory", "ModuleStorageService")]
+public class ModuleStorageServiceTests : IDisposable
 {
     private readonly string _testRootDirectory = Path.Combine(Path.GetTempPath(), "Modulix_Directory_Tests_" + Guid.NewGuid().ToString("N"));
     private readonly ModuleSettings _options;
-    private readonly DirectoryExtension _sut;
+    private readonly string _moduleStoragePath;
+    private readonly ModuleStorageService _sut;
 
     #region Setup & Teardown
 
-    public DirectoryExtensionTests()
+    public ModuleStorageServiceTests()
     {
         Directory.CreateDirectory(_testRootDirectory);
-        _options = new ModuleSettings { StorageBasePath = Path.Combine(_testRootDirectory, "modules") };
-        _sut = new DirectoryExtension(NullLogger<DirectoryExtension>.Instance, Options.Create(_options));
+        _options = new ModuleSettings();
+        _moduleStoragePath = Path.Combine(_testRootDirectory, "modules");
+        var storage = new StorageService(
+            Options.Create(new StorageSettings { StorageBasePath = _testRootDirectory }),
+            NullLogger<StorageService>.Instance);
+        _sut = new ModuleStorageService(NullLogger<ModuleStorageService>.Instance, Options.Create(_options), storage);
     }
 
     public void Dispose()
@@ -63,13 +70,25 @@ public class DirectoryExtensionTests : IDisposable
     #region CreateModuleTargetPath Tests
 
     [Fact]
+    public async Task CreateModuleTargetPathAsync_ArchiveCannotSupplyTemplateSnapshot()
+    {
+        var moduleId = Guid.NewGuid();
+        using var contents = CreateArchive((ModuleDockerfileTemplate.SnapshotFileName, "FROM alpine"));
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _sut.CreateModuleTargetPathAsync(moduleId, "v1", CreateFormFile(contents)));
+
+        Assert.False(Directory.Exists(Path.Combine(_moduleStoragePath, moduleId.ToString(), "versions", "v1")));
+    }
+
+    [Fact]
     public async Task CreateModuleTargetPathAsync_ValidArchive_ExtractsContentsAndReplacesOnlyTargetModule()
     {
         var moduleId = Guid.NewGuid();
-        var targetPath = Path.Combine(_options.StorageBasePath, moduleId.ToString(), "versions", "v1.0.0");
+        var targetPath = Path.Combine(_moduleStoragePath, moduleId.ToString(), "versions", "v1.0.0");
         Directory.CreateDirectory(targetPath);
         await File.WriteAllTextAsync(Path.Combine(targetPath, "obsolete.dll"), "old");
-        var otherModulePath = Path.Combine(_options.StorageBasePath, Guid.NewGuid().ToString(), "versions", "v1.0.0");
+        var otherModulePath = Path.Combine(_moduleStoragePath, Guid.NewGuid().ToString(), "versions", "v1.0.0");
         Directory.CreateDirectory(otherModulePath);
         var otherModuleFile = Path.Combine(otherModulePath, "keep.dll");
         await File.WriteAllTextAsync(otherModuleFile, "keep");
@@ -90,6 +109,7 @@ public class DirectoryExtensionTests : IDisposable
     {
         var moduleId = Guid.NewGuid();
         var dataDir = _sut.EnsureModuleDataDirectory(moduleId);
+        Assert.Equal(Path.Combine(_moduleStoragePath, moduleId.ToString(), "data"), dataDir);
         var dbFile = Path.Combine(dataDir, "app.db");
         await File.WriteAllTextAsync(dbFile, "persistent-sqlite-data");
 
@@ -111,7 +131,7 @@ public class DirectoryExtensionTests : IDisposable
     public async Task CreateModuleTargetPathAsync_InvalidUpload_PreservesExistingDirectory(string fileName, string payload)
     {
         var moduleId = Guid.NewGuid();
-        var targetPath = Path.Combine(_options.StorageBasePath, moduleId.ToString(), "versions", "v1.0.0");
+        var targetPath = Path.Combine(_moduleStoragePath, moduleId.ToString(), "versions", "v1.0.0");
         Directory.CreateDirectory(targetPath);
         var existingFile = Path.Combine(targetPath, "keep.dll");
         await File.WriteAllTextAsync(existingFile, "keep");
@@ -123,18 +143,37 @@ public class DirectoryExtensionTests : IDisposable
         Assert.Equal("keep", await File.ReadAllTextAsync(existingFile));
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("..")]
+    [InlineData("../outside")]
+    [InlineData("nested/version")]
+    [InlineData("nested\\version")]
+    public async Task CreateModuleTargetPathAsync_InvalidVersion_RejectsWithoutCreatingModuleStorage(string version)
+    {
+        var moduleId = Guid.NewGuid();
+        using var contents = CreateArchive(("module.dll", "assembly"));
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _sut.CreateModuleTargetPathAsync(moduleId, version, CreateFormFile(contents)));
+
+        Assert.False(Directory.Exists(Path.Combine(_moduleStoragePath, moduleId.ToString())));
+        Assert.False(File.Exists(Path.Combine(_testRootDirectory, "outside", "module.dll")));
+    }
+
     [Fact]
     public async Task CreateModuleTargetPathAsync_StoragePathIsFile_PropagatesFailureAndPreservesExistingFile()
     {
-        await File.WriteAllTextAsync(_options.StorageBasePath, "existing file");
+        await File.WriteAllTextAsync(_moduleStoragePath, "existing file");
         var moduleId = Guid.NewGuid();
         using var contents = CreateArchive(("module.dll", "assembly"));
 
         await Assert.ThrowsAnyAsync<IOException>(() =>
             _sut.CreateModuleTargetPathAsync(moduleId, "v1.0.0", CreateFormFile(contents)));
 
-        Assert.Equal("existing file", await File.ReadAllTextAsync(_options.StorageBasePath));
-        Assert.False(Directory.Exists(Path.Combine(_options.StorageBasePath, moduleId.ToString())));
+        Assert.Equal("existing file", await File.ReadAllTextAsync(_moduleStoragePath));
+        Assert.False(Directory.Exists(Path.Combine(_moduleStoragePath, moduleId.ToString())));
     }
 
     [Fact]
@@ -146,7 +185,7 @@ public class DirectoryExtensionTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             _sut.CreateModuleTargetPathAsync(moduleId, "v1.0.0", CreateFormFile(contents)));
 
-        Assert.False(Directory.Exists(Path.Combine(_options.StorageBasePath, moduleId.ToString())));
+        Assert.False(Directory.Exists(Path.Combine(_moduleStoragePath, moduleId.ToString())));
     }
 
     [Fact]
@@ -159,7 +198,7 @@ public class DirectoryExtensionTests : IDisposable
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             _sut.CreateModuleTargetPathAsync(moduleId, "v1.0.0", CreateFormFile(contents)));
 
-        Assert.False(Directory.Exists(Path.Combine(_options.StorageBasePath, moduleId.ToString())));
+        Assert.False(Directory.Exists(Path.Combine(_moduleStoragePath, moduleId.ToString())));
     }
 
     [Fact]
@@ -190,8 +229,8 @@ public class DirectoryExtensionTests : IDisposable
         await Assert.ThrowsAsync<IOException>(() =>
             _sut.CreateModuleTargetPathAsync(moduleId, "v1.0.0", CreateFormFile(contents)));
 
-        Assert.False(File.Exists(Path.Combine(_options.StorageBasePath, "escaped.dll")));
-        Assert.False(Directory.Exists(Path.Combine(_options.StorageBasePath, moduleId.ToString())));
+        Assert.False(File.Exists(Path.Combine(_moduleStoragePath, "escaped.dll")));
+        Assert.False(Directory.Exists(Path.Combine(_moduleStoragePath, moduleId.ToString())));
     }
 
     [Fact]
@@ -204,7 +243,7 @@ public class DirectoryExtensionTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
             _sut.CreateModuleTargetPathAsync(moduleId, "v1.0.0", CreateFormFile(contents), cancellationToken));
 
-        Assert.False(Directory.Exists(Path.Combine(_options.StorageBasePath, moduleId.ToString())));
+        Assert.False(Directory.Exists(Path.Combine(_moduleStoragePath, moduleId.ToString())));
     }
 
     #endregion
@@ -212,34 +251,19 @@ public class DirectoryExtensionTests : IDisposable
     #region Cleanup Tests
 
     [Fact]
-    public void DeleteTemporaryFile_ExistingOrMissingFile_IsIdempotentAndPreservesOtherFiles()
+    public void DeleteDirectory_NestedOrMissingDirectory_IsIdempotentAndPreservesSiblingDirectories()
     {
-        var temporaryFile = Path.Combine(_testRootDirectory, "temporary.zip");
-        var otherFile = Path.Combine(_testRootDirectory, "keep.zip");
-        File.WriteAllText(temporaryFile, "temporary");
-        File.WriteAllText(otherFile, "keep");
-
-        _sut.DeleteTemporaryFile(temporaryFile, Guid.NewGuid());
-        _sut.DeleteTemporaryFile(temporaryFile, Guid.NewGuid());
-
-        Assert.False(File.Exists(temporaryFile));
-        Assert.Equal("keep", File.ReadAllText(otherFile));
-    }
-
-    [Fact]
-    public void DeleteModuleDirectory_NestedOrMissingDirectory_IsIdempotentAndPreservesOtherDirectories()
-    {
-        var targetPath = Path.Combine(_testRootDirectory, "target");
+        var targetPath = Path.Combine(_moduleStoragePath, "module", "versions", "v1.0.0");
         Directory.CreateDirectory(Path.Combine(targetPath, "nested"));
         File.WriteAllText(Path.Combine(targetPath, "nested", "module.dll"), "module");
-        var otherPath = Path.Combine(_testRootDirectory, "keep");
-        Directory.CreateDirectory(otherPath);
+        var siblingPath = Path.Combine(_moduleStoragePath, "another-module");
+        Directory.CreateDirectory(siblingPath);
 
-        _sut.DeleteModuleDirectory(targetPath, Guid.NewGuid());
-        _sut.DeleteModuleDirectory(targetPath, Guid.NewGuid());
+        _sut.DeleteDirectory(targetPath, Guid.NewGuid());
+        _sut.DeleteDirectory(targetPath, Guid.NewGuid());
 
         Assert.False(Directory.Exists(targetPath));
-        Assert.True(Directory.Exists(otherPath));
+        Assert.True(Directory.Exists(siblingPath));
     }
 
     #endregion

@@ -48,20 +48,17 @@ internal class ModuleDockerService : IModuleDockerService
         CancellationToken ct = default)
     {
         var dockerfilePath = Path.Combine(storagePath, "Dockerfile");
+        var snapshotPath = Path.Combine(storagePath, ModuleDockerfileTemplate.SnapshotFileName);
+        var selected = File.Exists(snapshotPath);
 
-        if (!File.Exists(dockerfilePath))
+        if (selected || !File.Exists(dockerfilePath))
         {
-            var baseTemplatePath = Path.Combine(AppContext.BaseDirectory, "Resources", "Module", "Dockerfile");
-            if (!File.Exists(baseTemplatePath))
-            {
-                throw new FileNotFoundException($"Base module Dockerfile template not found at '{baseTemplatePath}'.", baseTemplatePath);
-            }
-
-            var templateContent = await File.ReadAllTextAsync(baseTemplatePath, ct);
-            var generatedDockerfile = templateContent.Replace("{{ENTRY_DLL}}", entryDllName);
+            var templatePath = selected ? snapshotPath : ModuleDockerfileTemplate.GetResourcePath("Dockerfile");
+            var templateContent = await File.ReadAllTextAsync(templatePath, ct);
+            var generatedDockerfile = ModuleDockerfileTemplate.Render(templateContent, entryDllName, containerPort);
 
             await File.WriteAllTextAsync(dockerfilePath, generatedDockerfile, ct);
-            _logger.LogInformation("Generated Dockerfile for module '{ModuleId}' using base template.", moduleId);
+            _logger.LogInformation("Generated Dockerfile for module '{ModuleId}' (selected template: {SelectedTemplate}).", moduleId, selected);
         }
 
         var version = Guid.NewGuid().ToString("N");
@@ -107,7 +104,7 @@ internal class ModuleDockerService : IModuleDockerService
 
     /// <inheritdoc/>
     public Task<bool> TryRemoveModuleContainerAsync(string containerId, Guid containerName, CancellationToken ct = default)
-        => _dockerService.TryRemoveModuleContainerAsync(containerId, containerName.ToString("N"), ct);
+        => _dockerService.TryRemoveContainerAsync(containerId, containerName.ToString("N"), ct);
 
     /// <inheritdoc/>
     public Task WaitUntilReadyAsync(string containerId, CancellationToken ct = default)

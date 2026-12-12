@@ -251,3 +251,8 @@
   .module-form-row { grid-template-columns: minmax(0, 1fr); }
   .confirm-endpoint-item { grid-template-columns: minmax(0, 1fr); }
 }
+.template-card-heading { grid-template-columns: 30px minmax(0, 1fr) auto; }
+.template-card-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.template-card-actions { flex-wrap: wrap; }
+.template-card-action-group { display: inline-flex; gap: 8px; }
+.template-content { max-height: 60vh; margin: 0; padding: 12px 14px; overflow: auto; border: 1px solid #222b38; border-radius: 6px; background: #121822; color: #d3dbe6; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 12.5px; line-height: 1.55; white-space: pre; tab-size: 4; }

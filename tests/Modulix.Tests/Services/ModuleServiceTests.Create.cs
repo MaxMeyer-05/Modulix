@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 using Modulix.Client.Models.Dtos;
 using Modulix.Client.Models.Enums;
+using Modulix.Docker.Models;
 using Modulix.Tests.TestData;
 
 namespace Modulix.Tests.Services;
@@ -14,6 +15,32 @@ namespace Modulix.Tests.Services;
 /// </summary>
 public partial class ModuleServiceTests
 {
+    [Fact]
+    public async Task CreateModuleAsync_SelectedTemplate_IsSnapshottedForTheInitialVersion()
+    {
+        const string templateContent = "FROM {{BASE_IMAGE}}\nENTRYPOINT [\"dotnet\", \"{{ENTRY_DLL}}\"]";
+        using var contents = new MemoryStream(Encoding.UTF8.GetBytes(templateContent));
+        var template = await _dockerfileTemplates.CreateDockerfileTemplateAsync(new CreateDockerfileTemplateDto
+        {
+            FileName = "Custom template",
+            Content = new FormFile(contents, 0, contents.Length, "Content", "Dockerfile")
+        });
+
+        var result = await _sut.CreateModuleAsync(new CreateModuleDto
+        {
+            ModuleName = "Templated module",
+            BaseUrlPath = "templated-module",
+            Version = "v1",
+            ModuleFile = CreateDummyZipFile(),
+            DockerfileTemplateId = template.Id
+        });
+
+        await _dockerfileTemplates.DeleteDockerfileTemplateAsync(template.Id);
+
+        var version = await _context.ModuleVersions.SingleAsync(v => v.ModuleId == result.Module.Id);
+        Assert.Equal(templateContent, await File.ReadAllTextAsync(Path.Combine(version.StoragePath, ModuleDockerfileTemplate.SnapshotFileName)));
+    }
+
     [Theory]
     [ClassData(typeof(InvalidBaseUrlPathsTestData))]
     [Trait("Feature", "CreateModule")]

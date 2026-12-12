@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Logging.Abstractions;
+using Docker.DotNet.Models;
 
 using Modulix.Docker.Models;
 using Modulix.Docker.Services;
@@ -42,12 +43,38 @@ public class ModuleDockerServiceTests
             Assert.Equal(5000, fakeDocker.LastContainerPort);
             Assert.Contains("ASPNETCORE_HTTP_PORTS=5000", fakeDocker.LastEnv!);
             Assert.Contains("ASPNETCORE_ENVIRONMENT=Production", fakeDocker.LastEnv!);
-            Assert.Contains($"{tempDir}/data:/app/data", fakeDocker.LastBinds!);
+            Assert.Contains($"{Path.Combine(tempDir, "data")}:/app/data", fakeDocker.LastBinds!);
         }
         finally
         {
             if (Directory.Exists(tempDir))
                 Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task BuildModuleContainerAsync_SelectedTemplateOverridesArchiveAndRendersPlaceholders()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("Modulix_ModuleDockerService_");
+        var dockerfile = Path.Combine(tempDir.FullName, "Dockerfile");
+        var snapshot = Path.Combine(tempDir.FullName, ModuleDockerfileTemplate.SnapshotFileName);
+        const string template = "FROM {{BASE_IMAGE}}\nEXPOSE {{PORT}}\nENTRYPOINT [\"dotnet\", \"{{ENTRY_DLL}}\"]";
+        var sut = new ModuleDockerService(new FakeInternalDockerService(), NullLogger<ModuleDockerService>.Instance);
+
+        try
+        {
+            await File.WriteAllTextAsync(dockerfile, "FROM archive-image");
+            await File.WriteAllTextAsync(snapshot, template);
+
+            await sut.BuildModuleContainerAsync(Guid.NewGuid(), tempDir.FullName, "module.dll", 8090);
+
+            Assert.Equal("FROM mcr.microsoft.com/dotnet/aspnet:10.0\nEXPOSE 8090\nENTRYPOINT [\"dotnet\", \"module.dll\"]",
+                await File.ReadAllTextAsync(dockerfile));
+            Assert.Equal(template, await File.ReadAllTextAsync(snapshot));
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
         }
     }
 
@@ -178,6 +205,25 @@ public class ModuleDockerServiceTests
             return Task.CompletedTask;
         }
 
+        public Task EnsureImageExistsAsync(string imageTag, string buildContextPath, string dockerfileName = "Dockerfile", CancellationToken ct = default)
+            => Task.CompletedTask;
+
+        public Task EnsureContainerRunningAsync(
+            CreateContainerParameters parameters,
+            string buildContextPath,
+            string dockerfileName = "Dockerfile",
+            CancellationToken ct = default)
+            => Task.CompletedTask;
+
+        public Task<bool> IsContainerRunningByNameAsync(string containerName, CancellationToken ct = default)
+            => Task.FromResult(false);
+
+        public Task StartContainerByNameAsync(string containerName, CancellationToken ct = default)
+            => Task.CompletedTask;
+
+        public Task StopContainerByNameAsync(string containerName, CancellationToken ct = default)
+            => Task.CompletedTask;
+
         public Task RunContainerAsync(string containerId, CancellationToken ct = default)
         {
             LastCall = "run:" + containerId;
@@ -202,7 +248,7 @@ public class ModuleDockerServiceTests
             return Task.CompletedTask;
         }
 
-        public Task<bool> TryRemoveModuleContainerAsync(string containerId, string containerName, CancellationToken ct = default)
+        public Task<bool> TryRemoveContainerAsync(string containerId, string containerName, CancellationToken ct = default)
         {
             LastCall = $"try-remove:{containerId}:{containerName}";
             return Task.FromResult(true);
