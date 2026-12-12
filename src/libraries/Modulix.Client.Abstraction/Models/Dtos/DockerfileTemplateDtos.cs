@@ -14,6 +14,9 @@ public class DockerfileTemplateDto
     /// </summary>
     public int Id { get; set; }
 
+    /// <summary>Whether the template is provided by Modulix and cannot be changed.</summary>
+    public bool IsBuiltIn { get; set; }
+
     /// <summary>
     /// The name of the Dockerfile template.
     /// </summary>
@@ -49,7 +52,7 @@ public class CreateDockerfileTemplateDto
     /// The name of the Dockerfile template.
     /// </summary>
     [Required(ErrorMessage = "FileName is required.")]
-    [MaxLength(255, ErrorMessage = "FileName cannot exceed 255 characters.")]
+    [MaxLength(100, ErrorMessage = "FileName cannot exceed 100 characters.")]
     public string FileName { get; set; } = null!;
 
     /// <summary>
@@ -74,7 +77,7 @@ public class UpdateDockerfileTemplateDto
     /// The name of the Dockerfile template.
     /// </summary>
     [Required(ErrorMessage = "FileName is required.")]
-    [MaxLength(255, ErrorMessage = "FileName cannot exceed 255 characters.")]
+    [MaxLength(100, ErrorMessage = "FileName cannot exceed 100 characters.")]
     public string FileName { get; set; } = null!;
 
     /// <summary>

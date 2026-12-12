@@ -54,6 +54,7 @@ public class ModuleService : IModuleService
     /// The module-specific storage service.
     /// </summary>
     private readonly IModuleStorageService _moduleStorage;
+    private readonly IDockerfileTemplateService _dockerfileTemplates;
 
     /// <summary>
     /// The module endpoint extension for validating and reconciling endpoints.
@@ -76,6 +77,7 @@ public class ModuleService : IModuleService
     /// <param name="moduleStorage">The module-specific storage service.</param>
     /// <param name="moduleEndpointExtension">The extension for validating and reconciling module endpoints.</param>
     /// <param name="reverseProxyService">The reverse proxy service.</param>
+    /// <param name="dockerfileTemplates">The reusable Dockerfile template service.</param>
     public ModuleService(
         ServerContext context, 
         ILogger<ModuleService> logger,
@@ -84,7 +86,8 @@ public class ModuleService : IModuleService
         IModuleEndpointScanner endpointScanner,
         IModuleStorageService moduleStorage,
         ModuleEndpointExtension moduleEndpointExtension,
-        IReverseProxyService reverseProxyService)
+        IReverseProxyService reverseProxyService,
+        IDockerfileTemplateService dockerfileTemplates)
     {
         _context = context;
         _logger = logger;
@@ -94,6 +97,7 @@ public class ModuleService : IModuleService
         _moduleStorage = moduleStorage;
         _moduleEndpointExtension = moduleEndpointExtension;
         _reverseProxyService = reverseProxyService;
+        _dockerfileTemplates = dockerfileTemplates;
     }
     
     /// <inheritdoc/>
@@ -253,7 +257,10 @@ public class ModuleService : IModuleService
         module.CurrentVersion = normalizedVersion;
 
         // Prepare the target path for extracting the module file
-        var targetPath = await _moduleStorage.CreateModuleTargetPathAsync(module.Id, normalizedVersion, dto.ModuleFile, ct);
+        var dockerfileTemplate = dto.DockerfileTemplateId is int templateId
+            ? await _dockerfileTemplates.ReadContentAsync(templateId, ct)
+            : null;
+        var targetPath = await _moduleStorage.CreateModuleTargetPathAsync(module.Id, normalizedVersion, dto.ModuleFile, ct, dockerfileTemplate);
 
         // Create the initial version entry for the module
         var initialVersion = new ModuleVersion

@@ -12,7 +12,7 @@ public interface IDockerfileTemplateService
     /// </summary>
     /// <param name="createDockerfileTemplateDto">The data required to create the Dockerfile template.</param>
     /// <param name="ct">The cancellation token.</param>
-    Task CreateDockerfileTemplateAsync(CreateDockerfileTemplateDto createDockerfileTemplateDto, CancellationToken ct = default);
+    Task<DockerfileTemplateDto> CreateDockerfileTemplateAsync(CreateDockerfileTemplateDto createDockerfileTemplateDto, CancellationToken ct = default);
 
     /// <summary>
     /// Retrieves all Dockerfile templates.
@@ -28,6 +28,9 @@ public interface IDockerfileTemplateService
     /// <param name="ct">The cancellation token.</param>
     /// <returns>The Dockerfile template DTO.</returns>
     Task<DockerfileTemplateDto> GetDockerfileTemplateAsync(int id, CancellationToken ct = default);
+
+    /// <summary>Reads the template contents for a version upload.</summary>
+    Task<string> ReadContentAsync(int id, CancellationToken ct = default);
 
     /// <summary>
     /// Updates an existing Dockerfile template with the specified data.

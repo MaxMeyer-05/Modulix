@@ -16,6 +16,14 @@ public interface IDockerfileTemplateStorageService
     Task<string> SaveAsync(IFormFile content, CancellationToken ct = default);
 
     /// <summary>
+    /// Reads the contents of a stored template.
+    /// </summary>
+    /// <param name="storagePath">The storage path of the Dockerfile template to read.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>The contents of the stored Dockerfile template.</returns>
+    Task<string> ReadAsync(string storagePath, CancellationToken ct = default);
+
+    /// <summary>
     /// Deletes only the selected template file and any empty parent directories.
     /// </summary>
     /// <param name="storagePath">The storage path of the Dockerfile template to delete.</param>

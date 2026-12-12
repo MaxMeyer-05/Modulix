@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
+using Modulix.Docker.Models;
 using Modulix.Services.Storage;
 using Modulix.Settings;
 
@@ -67,6 +68,18 @@ public class ModuleStorageServiceTests : IDisposable
     #endregion
 
     #region CreateModuleTargetPath Tests
+
+    [Fact]
+    public async Task CreateModuleTargetPathAsync_ArchiveCannotSupplyTemplateSnapshot()
+    {
+        var moduleId = Guid.NewGuid();
+        using var contents = CreateArchive((ModuleDockerfileTemplate.SnapshotFileName, "FROM alpine"));
+
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            _sut.CreateModuleTargetPathAsync(moduleId, "v1", CreateFormFile(contents)));
+
+        Assert.False(Directory.Exists(Path.Combine(_moduleStoragePath, moduleId.ToString(), "versions", "v1")));
+    }
 
     [Fact]
     public async Task CreateModuleTargetPathAsync_ValidArchive_ExtractsContentsAndReplacesOnlyTargetModule()

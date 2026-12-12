@@ -53,6 +53,32 @@ public class ModuleDockerServiceTests
     }
 
     [Fact]
+    public async Task BuildModuleContainerAsync_SelectedTemplateOverridesArchiveAndRendersPlaceholders()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("Modulix_ModuleDockerService_");
+        var dockerfile = Path.Combine(tempDir.FullName, "Dockerfile");
+        var snapshot = Path.Combine(tempDir.FullName, ModuleDockerfileTemplate.SnapshotFileName);
+        const string template = "FROM {{BASE_IMAGE}}\nEXPOSE {{PORT}}\nENTRYPOINT [\"dotnet\", \"{{ENTRY_DLL}}\"]";
+        var sut = new ModuleDockerService(new FakeInternalDockerService(), NullLogger<ModuleDockerService>.Instance);
+
+        try
+        {
+            await File.WriteAllTextAsync(dockerfile, "FROM archive-image");
+            await File.WriteAllTextAsync(snapshot, template);
+
+            await sut.BuildModuleContainerAsync(Guid.NewGuid(), tempDir.FullName, "module.dll", 8090);
+
+            Assert.Equal("FROM mcr.microsoft.com/dotnet/aspnet:10.0\nEXPOSE 8090\nENTRYPOINT [\"dotnet\", \"module.dll\"]",
+                await File.ReadAllTextAsync(dockerfile));
+            Assert.Equal(template, await File.ReadAllTextAsync(snapshot));
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task BuildModuleContainerAsync_WithExistingDockerfile_PreservesExistingDockerfile()
     {
         var tempDir = Path.Combine(Path.GetTempPath(), "Modulix_ModuleDockerService_" + Guid.NewGuid().ToString("N"));

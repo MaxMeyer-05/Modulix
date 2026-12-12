@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
 
+using Modulix.Client.Models.Dtos;
 using Modulix.Services.Interfaces;
 
 namespace Modulix.Controllers;
@@ -32,10 +33,12 @@ public class DockerfileTemplatesController : ControllerBase
     /// </summary>
     /// <returns>The result of the creation operation.</returns>
     [HttpPost]
-    [ProducesResponseType(StatusCodes.Status201Created)]
-    public async Task<IActionResult> CreateDockerfileTemplate()
+    [ProducesResponseType<DockerfileTemplateDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> CreateDockerfileTemplate([FromForm] CreateDockerfileTemplateDto dto, CancellationToken ct)
     {
-        return Created();
+        var template = await _dockerfileTemplateService.CreateDockerfileTemplateAsync(dto, ct);
+        return CreatedAtAction(nameof(GetDockerfileTemplateById), new { id = template.Id }, template);
     }
 
     /// <summary>
@@ -43,48 +46,57 @@ public class DockerfileTemplatesController : ControllerBase
     /// </summary>
     /// <returns>A list of Dockerfile templates.</returns>
     [HttpGet]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetDockerfileTemplates()
+    [ProducesResponseType<IList<DockerfileTemplateDto>>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetDockerfileTemplates(CancellationToken ct)
     {
-        return Ok();
+        return Ok(await _dockerfileTemplateService.GetAllDockerfileTemplatesAsync(ct));
     }
 
     /// <summary>
     /// Retrieves a specific Dockerfile template by its ID.
     /// </summary>
     /// <param name="id">The ID of the Dockerfile template.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns>The requested Dockerfile template.</returns>
-    [HttpGet("{id}")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [HttpGet("{id:int}")]
+    [ProducesResponseType<DockerfileTemplateDto>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> GetDockerfileTemplateById(string id)
+    public async Task<IActionResult> GetDockerfileTemplateById(int id, CancellationToken ct)
     {
-        return Ok();
+        return Ok(await _dockerfileTemplateService.GetDockerfileTemplateAsync(id, ct));
     }
 
     /// <summary>
     /// Updates a specific Dockerfile template by its ID.
     /// </summary>
     /// <param name="id">The ID of the Dockerfile template.</param>
+    /// <param name="dto">The replacement metadata and Dockerfile.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns>The result of the update operation.</returns>
-    [HttpPut("{id}")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [HttpPut("{id:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> UpdateDockerfileTemplate(string id)
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> UpdateDockerfileTemplate(int id, [FromForm] UpdateDockerfileTemplateDto dto, CancellationToken ct)
     {
-        return Ok();
+        await _dockerfileTemplateService.UpdateDockerfileTemplateAsync(id, dto, ct);
+        return NoContent();
     }
 
     /// <summary>
     /// Deletes a specific Dockerfile template by its ID.
     /// </summary>
     /// <param name="id">The ID of the Dockerfile template.</param>
+    /// <param name="ct">The cancellation token.</param>
     /// <returns>The result of the deletion operation.</returns>
-    [HttpDelete("{id}")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [HttpDelete("{id:int}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<IActionResult> DeleteDockerfileTemplate(string id)
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DeleteDockerfileTemplate(int id, CancellationToken ct)
     {
-        return Ok();
+        await _dockerfileTemplateService.DeleteDockerfileTemplateAsync(id, ct);
+        return NoContent();
     }
 }

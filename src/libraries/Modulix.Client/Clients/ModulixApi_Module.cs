@@ -31,6 +31,8 @@ internal partial class ModulixApi : IModuleClient
             content.Add(new StringContent(request.Changelog), nameof(request.Changelog));
         if (request.ContainerPort is int port)
             content.Add(new StringContent(port.ToString(CultureInfo.InvariantCulture)), nameof(request.ContainerPort));
+        if (request.DockerfileTemplateId is int templateId)
+            content.Add(new StringContent(templateId.ToString(CultureInfo.InvariantCulture)), nameof(request.DockerfileTemplateId));
 
         if (request.InitialEndpoints is not null)
         {

@@ -17,6 +17,7 @@ using Modulix.Docker.Services.Interfaces;
 using Modulix.Extensions;
 using Modulix.ReverseProxy.Services;
 using Modulix.Scanner.Interfaces;
+using Modulix.Services;
 using Modulix.Services.Storage;
 using Modulix.Services.Storage.Interfaces;
 using Modulix.Settings;
@@ -36,6 +37,7 @@ public abstract class ServiceTestBase : IDisposable
     protected readonly ReverseProxyService _reverseProxyService;
     protected readonly FailingSaveInterceptor _saveInterceptor = new();
     protected readonly IModuleStorageService _directoryExtension;
+    protected readonly DockerfileTemplateService _dockerfileTemplates;
     protected readonly ModuleEndpointExtension _moduleEndpointExtension;
     protected readonly ModuleVersionExtension _moduleVersionExtension;
     protected readonly IOptions<ModuleSettings> _moduleOptions;
@@ -68,6 +70,10 @@ public abstract class ServiceTestBase : IDisposable
         _dockerService = new FakeDockerService();
         _reverseProxyService = new ReverseProxyService(NullLogger<ReverseProxyService>.Instance);
         var storageService = new StorageService(_storageOptions, NullLogger<StorageService>.Instance);
+        var templateStorageType = typeof(StorageService).Assembly.GetType(
+            "Modulix.Services.Storage.DockerfileTemplateStorageService", throwOnError: true)!;
+        var templateStorage = (IDockerfileTemplateStorageService)Activator.CreateInstance(templateStorageType, storageService)!;
+        _dockerfileTemplates = new DockerfileTemplateService(NullLogger<DockerfileTemplateService>.Instance, _context, templateStorage);
         _directoryExtension = new ModuleStorageService(NullLogger<ModuleStorageService>.Instance, _moduleOptions, storageService);
         _moduleVersionExtension = new ModuleVersionExtension(_moduleOptions, _context, NullLogger<ModuleVersionExtension>.Instance);
         _moduleEndpointExtension = new ModuleEndpointExtension(

@@ -22,7 +22,9 @@ internal sealed class DockerfileTemplateStorageService : IDockerfileTemplateStor
     /// <inheritdoc />
     public Task<string> SaveAsync(IFormFile content, CancellationToken ct = default)
     {
-        ArgumentNullException.ThrowIfNull(content);
+        if (content.Length is 0 or > 1_048_576)
+            throw new ArgumentException("The Dockerfile must be between 1 byte and 1 MiB.", nameof(content));
+
         ArgumentException.ThrowIfNullOrWhiteSpace(content.FileName, nameof(content));
         var fileName = Path.GetFileName(content.FileName.Replace('\\', '/'));
         if (string.IsNullOrWhiteSpace(fileName) ||
@@ -35,6 +37,10 @@ internal sealed class DockerfileTemplateStorageService : IDockerfileTemplateStor
         var relativeFilePath = Path.Combine("dockerfile-templates", Guid.NewGuid().ToString("N"), fileName);
         return _storage.SaveFileAsync(content, relativeFilePath, ct);
     }
+
+    /// <inheritdoc />
+    public Task<string> ReadAsync(string storagePath, CancellationToken ct = default)
+        => File.ReadAllTextAsync(_storage.ResolvePath(storagePath), ct);
 
     /// <inheritdoc />
     public void Delete(string storagePath)

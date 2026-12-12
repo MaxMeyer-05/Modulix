@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Modulix.Client.Models.Dtos;
 using Modulix.Client.Models.Enums;
 using Modulix.Database.Entities;
+using Modulix.Docker.Models;
 using Modulix.Services;
 using Modulix.Tests.TestData;
 
@@ -35,7 +36,28 @@ public class ModuleVersionServiceTests : ServiceTestBase
             _endpointScanner,
             _directoryExtension,
             _moduleEndpointExtension,
-            _moduleVersionExtension);
+            _moduleVersionExtension,
+            _dockerfileTemplates);
+    }
+
+    [Fact]
+    public async Task CreateModuleVersionAsync_SelectedBuiltIn_IsSnapshottedForTheNewVersion()
+    {
+        var module = CreateTestModuleEntity("Versioned module", "versioned-module", 8014);
+        _context.Modules.Add(module);
+        await _context.SaveChangesAsync();
+        var templates = await _dockerfileTemplates.GetAllDockerfileTemplatesAsync();
+        var sqlite = Assert.Single(templates, template => template.IsBuiltIn && template.FileName.Contains("SQLite"));
+
+        await _sut.CreateModuleVersionAsync(module.Id, new ModuleVersionCreateDto
+        {
+            Version = "v2",
+            ModuleFile = CreateDummyZipFile(),
+            DockerfileTemplateId = sqlite.Id
+        });
+
+        var version = await _context.ModuleVersions.SingleAsync(v => v.ModuleId == module.Id && v.Version == "v2");
+        Assert.Contains("libsqlite3-0", await File.ReadAllTextAsync(Path.Combine(version.StoragePath, ModuleDockerfileTemplate.SnapshotFileName)));
     }
 
     [Fact]

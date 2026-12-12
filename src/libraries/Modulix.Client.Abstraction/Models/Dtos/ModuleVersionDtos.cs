@@ -50,6 +50,11 @@ public class ModuleVersionDto
 public class ModuleVersionCreateDto
 {
     /// <summary>
+    /// Optional Dockerfile template to use instead of the archive's Dockerfile.
+    /// </summary>
+    public int? DockerfileTemplateId { get; set; }
+
+    /// <summary>
     /// The version string of the module.
     /// </summary>
     /// <value>e.g., "v1.0.0"</value>

@@ -1,12 +1,8 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging.Abstractions;
 
 using Modulix.Client.Models.Dtos;
-using Modulix.Services;
 using Modulix.Services.Interfaces;
-using Modulix.Services.Storage;
-using Modulix.Services.Storage.Interfaces;
 using Modulix.Tests.TestData;
 
 namespace Modulix.Tests.Services;
@@ -19,11 +15,7 @@ public sealed class DockerfileTemplateServiceTests : ServiceTestBase
 
     public DockerfileTemplateServiceTests()
     {
-        var storage = new StorageService(_storageOptions, NullLogger<StorageService>.Instance);
-        _sut = new DockerfileTemplateService(
-            NullLogger<DockerfileTemplateService>.Instance,
-            _context,
-            CreateTemplateStorage(storage));
+        _sut = _dockerfileTemplates;
     }
 
     [Theory]
@@ -264,11 +256,4 @@ public sealed class DockerfileTemplateServiceTests : ServiceTestBase
         return new FormFile(stream, 0, stream.Length, "content", fileName);
     }
 
-    private static IDockerfileTemplateStorageService CreateTemplateStorage(IStorageService storage)
-    {
-        var implementationType = typeof(StorageService).Assembly.GetType(
-            "Modulix.Services.Storage.DockerfileTemplateStorageService",
-            throwOnError: true)!;
-        return (IDockerfileTemplateStorageService)Activator.CreateInstance(implementationType, storage)!;
-    }
 }

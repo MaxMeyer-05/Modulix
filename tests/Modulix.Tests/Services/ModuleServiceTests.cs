@@ -40,7 +40,8 @@ public partial class ModuleServiceTests : ServiceTestBase
             _endpointScanner,
             _directoryExtension,
             _moduleEndpointExtension,
-            _moduleVersionExtension);
+            _moduleVersionExtension,
+            _dockerfileTemplates);
 
         _sut = new ModuleService(
             _context,
@@ -50,7 +51,8 @@ public partial class ModuleServiceTests : ServiceTestBase
             _endpointScanner,
             _directoryExtension,
             _moduleEndpointExtension,
-            _reverseProxyService);
+            _reverseProxyService,
+            _dockerfileTemplates);
     }
 
     #region GetAllModules Tests

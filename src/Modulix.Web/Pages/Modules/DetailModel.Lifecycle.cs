@@ -249,7 +249,7 @@ public partial class DetailModel
 
         try
         {
-            using var moduleResponse = await _modulixApiClient.ModuleManagement.GetModuleByIdAsync(
+            using var moduleResponse = await _modulixApiClient.Module.GetModuleByIdAsync(
                 id,
                 ct: HttpContext.RequestAborted);
 

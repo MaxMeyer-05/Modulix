@@ -6,6 +6,7 @@
     var isEndpointsPage = currentPage.StartsWith("/Endpoints", StringComparison.OrdinalIgnoreCase);
     var isDashboardPage = currentPage == "/Dashboard/Index";
     var isLogsPage = currentPage.StartsWith("/Logs", StringComparison.OrdinalIgnoreCase);
+    var isDockerfileTemplatesPage = currentPage.StartsWith("/DockerfileTemplates", StringComparison.OrdinalIgnoreCase);
     var pageTitle = ViewData["Title"]?.ToString();
 
     (string Label, string Page)? section =
@@ -13,6 +14,7 @@
         : isScanQueuePage ? ("Scan queue", "/ScanQueue/Index")
         : isEndpointsPage ? ("API endpoints", "/Endpoints/Index")
         : isLogsPage ? ("Logs", "/Logs/Index")
+        : isDockerfileTemplatesPage ? ("Dockerfile templates", "/DockerfileTemplates/Index")
         : isDashboardPage ? ("Dashboard", "/Dashboard/Index")
         : null;
     var isSectionRoot = section is { } root && string.Equals(currentPage, root.Page, StringComparison.OrdinalIgnoreCase);
@@ -69,6 +71,10 @@
                 <a class="sidebar-link @(isLogsPage ? "active" : "")" asp-page="/Logs/Index" aria-current="@(isLogsPage ? "page" : null)" title="Logs">
                     <i data-lucide="logs" aria-hidden="true"></i>
                     <span class="sidebar-label">Logs</span>
+                </a>
+                <a class="sidebar-link @(isDockerfileTemplatesPage ? "active" : "")" asp-page="/DockerfileTemplates/Index" aria-current="@(isDockerfileTemplatesPage ? "page" : null)" title="Dockerfile templates">
+                    <i data-lucide="file-code" aria-hidden="true"></i>
+                    <span class="sidebar-label">Dockerfile templates</span>
                 </a>
                 <span class="sidebar-link is-unavailable" aria-disabled="true" title="Settings: coming soon">
                     <i data-lucide="settings" aria-hidden="true"></i>

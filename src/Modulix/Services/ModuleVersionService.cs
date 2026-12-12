@@ -44,6 +44,7 @@ public class ModuleVersionService : IModuleVersionService
     /// The directory extension for handling module directories and archives.
     /// </summary>
     private readonly IModuleStorageService _moduleStorage;
+    private readonly IDockerfileTemplateService _dockerfileTemplates;
 
     /// <summary>
     /// The module endpoint extension for validating and reconciling endpoints.
@@ -65,6 +66,7 @@ public class ModuleVersionService : IModuleVersionService
     /// <param name="moduleStorage">The module-specific storage service.</param>
     /// <param name="moduleEndpointExtension">The extension for validating and reconciling module endpoints.</param>
     /// <param name="moduleVersionExtension">The extension for handling module version limits.</param>
+    /// <param name="dockerfileTemplates">The reusable Dockerfile template service.</param>
     public ModuleVersionService(
         ServerContext context,
         ILogger<ModuleVersionService> logger,
@@ -72,7 +74,8 @@ public class ModuleVersionService : IModuleVersionService
         IModuleEndpointScanner endpointScanner,
         IModuleStorageService moduleStorage,
         ModuleEndpointExtension moduleEndpointExtension,
-        ModuleVersionExtension moduleVersionExtension)
+        ModuleVersionExtension moduleVersionExtension,
+        IDockerfileTemplateService dockerfileTemplates)
     {
         _context = context;
         _logger = logger;
@@ -81,6 +84,7 @@ public class ModuleVersionService : IModuleVersionService
         _moduleStorage = moduleStorage;
         _moduleEndpointExtension = moduleEndpointExtension;
         _moduleVersionExtension = moduleVersionExtension;
+        _dockerfileTemplates = dockerfileTemplates;
     }
 
     /// <inheritdoc/>
@@ -192,7 +196,10 @@ public class ModuleVersionService : IModuleVersionService
         var previousEndpointStatuses = module.SubEndpoints
             .Select(endpoint => (Endpoint: endpoint, endpoint.Status))
             .ToList();
-        var versionDirectory = await _moduleStorage.CreateModuleTargetPathAsync(module.Id, normalizedVersion, dto.ModuleFile, ct);
+        var dockerfileTemplate = dto.DockerfileTemplateId is int templateId
+            ? await _dockerfileTemplates.ReadContentAsync(templateId, ct)
+            : null;
+        var versionDirectory = await _moduleStorage.CreateModuleTargetPathAsync(module.Id, normalizedVersion, dto.ModuleFile, ct, dockerfileTemplate);
         var newVersion = dto.ToVersionEntity();
         newVersion.ModuleId = module.Id;
         newVersion.StoragePath = versionDirectory;

@@ -1,0 +1,56 @@
+@baseUrl = http://localhost:5284
+@token = {{$dotenv MODULIX_ACCESS_TOKEN}}
+@templateId = 1
+
+### List templates
+GET {{baseUrl}}/api/v1/dockerfiles
+Authorization: Bearer {{token}}
+
+### Upload a template
+POST {{baseUrl}}/api/v1/dockerfiles
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=ModulixTemplate
+
+--ModulixTemplate
+Content-Disposition: form-data; name="FileName"
+
+Custom ASP.NET Core template
+--ModulixTemplate
+Content-Disposition: form-data; name="Content"; filename="Dockerfile"
+Content-Type: text/plain
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+WORKDIR /app
+COPY . .
+--ModulixTemplate--
+
+### Get template metadata (set templateId to the ID returned by POST)
+GET {{baseUrl}}/api/v1/dockerfiles/{{templateId}}
+Authorization: Bearer {{token}}
+
+### Replace the template
+PUT {{baseUrl}}/api/v1/dockerfiles/{{templateId}}
+Authorization: Bearer {{token}}
+Content-Type: multipart/form-data; boundary=ModulixTemplate
+
+--ModulixTemplate
+Content-Disposition: form-data; name="FileName"
+
+Custom ASP.NET Core template (updated)
+--ModulixTemplate
+Content-Disposition: form-data; name="Content"; filename="Dockerfile"
+Content-Type: text/plain
+
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
+WORKDIR /app
+COPY . .
+ENV ASPNETCORE_ENVIRONMENT=Production
+--ModulixTemplate--
+
+### Delete the template
+DELETE {{baseUrl}}/api/v1/dockerfiles/{{templateId}}
+Authorization: Bearer {{token}}
+
+### Missing template (404 after deletion)
+GET {{baseUrl}}/api/v1/dockerfiles/{{templateId}}
+Authorization: Bearer {{token}}

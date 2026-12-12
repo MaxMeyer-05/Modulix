@@ -6,6 +6,7 @@ ASP.NET Core Razor Pages frontend for administering a Modulix server.
 
 - View the dashboard, module details, container statistics, and module versions.
 - Upload modules, start or stop them, deploy versions, and perform rollbacks.
+- Upload, replace, and delete custom templates under **Dockerfile templates**. In **Add module** or **Update module files**, choose a built-in or custom template, or leave the archive Dockerfile option selected.
 - Review discovered endpoints, manage individual endpoints, and inspect the scan queue.
 - Browse and filter the frontend's local application logs.
 

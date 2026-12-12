@@ -12,9 +12,10 @@ public interface IModuleStorageService
     /// <param name="version">The version of the module.</param>
     /// <param name="file">The uploaded ZIP archive containing the module version.</param>
     /// <param name="ct">The cancellation token.</param>
+    /// <param name="dockerfileTemplate">The selected template contents to snapshot, if any.</param>
     /// <returns>The storage path of the created module version directory.</returns>
     /// <exception cref="ArgumentException">Thrown if the uploaded file is not a valid ZIP archive.</exception>
-    Task<string> CreateModuleTargetPathAsync(Guid moduleId, string version, IFormFile file, CancellationToken ct = default);
+    Task<string> CreateModuleTargetPathAsync(Guid moduleId, string version, IFormFile file, CancellationToken ct = default, string? dockerfileTemplate = null);
 
     /// <summary>
     /// Gets the persistent module data directory path.

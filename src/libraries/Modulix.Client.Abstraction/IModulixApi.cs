@@ -26,4 +26,7 @@ public interface IModulixApi
     /// Gets the client for interacting with module versions.
     /// </summary>
     IModuleVersionClient ModuleVersion { get; }
+
+    /// <summary>Gets the client for reusable Dockerfile templates.</summary>
+    IDockerfileTemplateClient DockerfileTemplate { get; }
 }

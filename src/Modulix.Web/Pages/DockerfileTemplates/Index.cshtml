@@ -1,0 +1,71 @@
+@page "/dockerfile-templates"
+@model IndexModel
+@{
+    ViewData["Title"] = "Dockerfile templates";
+}
+@section Styles {
+    <link rel="stylesheet" href="~/css/modules.css" asp-append-version="true" />
+}
+
+<div class="page modules-page">
+    <header class="page-header">
+        <div class="page-header-main">
+            <h1 class="page-title">Dockerfile templates</h1>
+            <p class="page-description">Manage reusable build instructions for module uploads.</p>
+        </div>
+    </header>
+    <div class="page-content">
+        @if (Model.Feedback is not null)
+        {
+            <p role="status">@Model.Feedback</p>
+        }
+        @if (!ViewData.ModelState.IsValid)
+        {
+            <partial name="_ErrorState" model='new PageErrorStateModel("Dockerfile template request failed") { ValidationSummary = ValidationSummary.All }' />
+        }
+
+        <section class="module-info-section" aria-labelledby="template-create-heading">
+            <h2 id="template-create-heading">Add a template</h2>
+            <p>Upload a Dockerfile up to 1 MiB. Available placeholders: <code>{{BASE_IMAGE}}</code>, <code>{{ENTRY_DLL}}</code>, and <code>{{PORT}}</code>.</p>
+            <form method="post" asp-page-handler="Create" enctype="multipart/form-data">
+                <div class="module-form-fields">
+                    <label><span>Name</span><input name="FileName" required maxlength="100" /></label>
+                    <label><span>Description</span><textarea name="Description" maxlength="500" rows="2"></textarea></label>
+                    <label><span>Dockerfile</span><input name="Content" type="file" required /></label>
+                    <div><button class="module-button module-button-primary" type="submit">Add template</button></div>
+                </div>
+            </form>
+        </section>
+
+        @if (Model.ListLoaded)
+        {
+            <section class="module-info-section" aria-labelledby="template-list-heading">
+                <h2 id="template-list-heading">Available templates</h2>
+                @foreach (var template in Model.Templates)
+                {
+                    <details>
+                        <summary>@template.FileName @(template.IsBuiltIn ? "(built-in)" : null)</summary>
+                        @if (template.IsBuiltIn)
+                        {
+                            <p>@(template.Description ?? "Uses the bundled ASP.NET Core 10 Dockerfile.")</p>
+                        }
+                        else
+                        {
+                            <form method="post" asp-page-handler="Update" asp-route-id="@template.Id" enctype="multipart/form-data">
+                                <div class="module-form-fields">
+                                    <label><span>Name</span><input name="FileName" value="@template.FileName" required maxlength="100" /></label>
+                                    <label><span>Description</span><textarea name="Description" maxlength="500" rows="2">@template.Description</textarea></label>
+                                    <label><span>Replacement Dockerfile</span><input name="Content" type="file" required /></label>
+                                    <div><button class="module-button module-button-primary" type="submit">Save template</button></div>
+                                </div>
+                            </form>
+                            <form method="post" asp-page-handler="Delete" asp-route-id="@template.Id">
+                                <button class="module-button module-button-danger" type="submit">Delete template</button>
+                            </form>
+                        }
+                    </details>
+                }
+            </section>
+        }
+    </div>
+</div>

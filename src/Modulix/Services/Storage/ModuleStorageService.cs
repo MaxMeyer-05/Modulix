@@ -2,6 +2,7 @@ using System.IO.Compression;
 
 using Microsoft.Extensions.Options;
 
+using Modulix.Docker.Models;
 using Modulix.Settings;
 using Modulix.Services.Storage.Interfaces;
 
@@ -136,7 +137,7 @@ public class ModuleStorageService : IModuleStorageService
     }
 
     /// <inheritdoc />
-    public async Task<string> CreateModuleTargetPathAsync(Guid moduleId, string version, IFormFile file, CancellationToken ct = default)
+    public async Task<string> CreateModuleTargetPathAsync(Guid moduleId, string version, IFormFile file, CancellationToken ct = default, string? dockerfileTemplate = null)
     {
         if (string.IsNullOrWhiteSpace(version))
             throw new ArgumentException("Module version cannot be empty.");
@@ -168,6 +169,12 @@ public class ModuleStorageService : IModuleStorageService
 
                     ValidateModuleArchive(tmpZipPath);
                     ExtractModuleArchive(tmpZipPath, targetPath);
+                    var snapshotPath = Path.Combine(targetPath, ModuleDockerfileTemplate.SnapshotFileName);
+                    if (Path.Exists(snapshotPath))
+                        throw new ArgumentException($"The archive must not contain '{ModuleDockerfileTemplate.SnapshotFileName}'.");
+                    if (dockerfileTemplate is not null)
+                        await File.WriteAllTextAsync(snapshotPath, dockerfileTemplate, token);
+
                     EnsureModuleDataDirectory(moduleId);
                     _logger.LogInformation("Module files extracted to '{TargetPath}'.", targetPath);
                 }

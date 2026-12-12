@@ -22,6 +22,9 @@ internal partial class ModulixApi : IModulixApi
     /// <inheritdoc/>
     public IModuleVersionClient ModuleVersion => this;
 
+    /// <inheritdoc/>
+    public IDockerfileTemplateClient DockerfileTemplate => this;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="ModulixApi"/> class with the specified <see cref="HttpClient"/>.
     /// </summary>
