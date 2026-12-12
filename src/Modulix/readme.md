@@ -104,6 +104,12 @@ Send optional `DockerfileTemplateId` with a module or version upload to override
 
 ## changelog
 
+### 2.0.0
+- Added built-in and custom Dockerfile templates, including template snapshots per module version and `{{PORT}}` substitution.
+- Added Dockerfile template management endpoints and storage configuration; renamed management API routes to resource-based routes.
+- Fixed updates and rollbacks of running modules by stopping the existing container before activating its replacement, with recovery if activation fails.
+- Added multi-targeting for .NET 10 and .NET 11.
+
 ### 1.2.0
 - Added `GET /api/modules-management/modules/{moduleId}/stats` (`IModuleService.GetModuleStatsAsync`) to expose live container CPU %, memory usage/limit, uptime, and exit code metrics.
 - Added `PATCH /api/endpoint-management/sub-endpoints/{moduleId}/{endpointId}/status` and `DELETE /api/endpoint-management/sub-endpoints/{moduleId}/{endpointId}/delete` to activate, deactivate, or delete individual module sub-endpoints with live YARP route synchronization.
