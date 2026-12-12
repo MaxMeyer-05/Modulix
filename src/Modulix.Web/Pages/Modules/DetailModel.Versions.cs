@@ -109,6 +109,16 @@ public partial class DetailModel
                     "The uploaded archive was scanned, but the replacement container failed to start.",
                     false,
                     500),
+                ModuleStatus.Running when !string.Equals(updatedModule.CurrentVersion, input.Version?.Trim(), StringComparison.OrdinalIgnoreCase) => (
+                    "Failed patching",
+                    "triangle-alert",
+                    UserActivityTone.Danger,
+                    "Replacement container failed",
+                    !string.IsNullOrWhiteSpace(result.Message)
+                        ? result.Message
+                        : "The replacement container failed to start. The previous version is still active.",
+                    false,
+                    500),
                 _ => (
                     "Updated files for",
                     "upload",

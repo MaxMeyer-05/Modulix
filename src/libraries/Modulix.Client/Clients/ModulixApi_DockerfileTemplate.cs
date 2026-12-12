@@ -16,6 +16,9 @@ internal partial class ModulixApi : IDockerfileTemplateClient
     public Task<HttpResponseMessage> GetDockerfileTemplateAsync(int id, CancellationToken ct = default, string? authToken = null)
         => _httpClient.SendRequestAsync(HttpMethod.Get, DockerfileUri(id), authToken: authToken, ct: ct);
 
+    public Task<HttpResponseMessage> GetDockerfileTemplateContentAsync(int id, CancellationToken ct = default, string? authToken = null)
+        => _httpClient.SendRequestAsync(HttpMethod.Get, $"{DockerfileUri(id)}/content", authToken: authToken, ct: ct);
+
     public Task<HttpResponseMessage> DeleteDockerfileTemplateAsync(int id, CancellationToken ct = default, string? authToken = null)
         => _httpClient.SendRequestAsync(HttpMethod.Delete, DockerfileUri(id), authToken: authToken, ct: ct);
 
@@ -28,13 +31,14 @@ internal partial class ModulixApi : IDockerfileTemplateClient
     private static string DockerfileUri(int id) => $"{DockerfileEndpoint}/{id.ToString(CultureInfo.InvariantCulture)}";
 
     private async Task<HttpResponseMessage> SendDockerfileAsync(
-        HttpMethod method, string uri, string fileName, string? description, IFormFile file, string? authToken, CancellationToken ct)
+        HttpMethod method, string uri, string fileName, string? description, IFormFile? file, string? authToken, CancellationToken ct)
     {
         using var content = new MultipartFormDataContent();
         content.Add(new StringContent(fileName), nameof(CreateDockerfileTemplateDto.FileName));
         if (description is not null)
             content.Add(new StringContent(description), nameof(CreateDockerfileTemplateDto.Description));
-        content.Add(new StreamContent(file.OpenReadStream()), nameof(CreateDockerfileTemplateDto.Content), Path.GetFileName(file.FileName));
+        if (file is not null)
+            content.Add(new StreamContent(file.OpenReadStream()), nameof(CreateDockerfileTemplateDto.Content), Path.GetFileName(file.FileName));
 
         using var request = new HttpRequestMessage(method, uri) { Content = content };
         if (!string.IsNullOrWhiteSpace(authToken))

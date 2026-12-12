@@ -258,6 +258,8 @@ public sealed class FakeDockerService : IModuleDockerService
     public Exception? BuildException { get; set; }
     public Exception? StartException { get; set; }
     public Exception? ReadinessException { get; set; }
+    /// <summary>When set, start and readiness exceptions only apply to this container.</summary>
+    public string? FailingContainerId { get; set; }
     public Exception? RemoveException { get; set; }
     public Exception? LogsException { get; set; }
     public Func<Task>? BeforeReady { get; set; }
@@ -278,7 +280,7 @@ public sealed class FakeDockerService : IModuleDockerService
     {
         ct.ThrowIfCancellationRequested();
         Calls.Add("start");
-        if (StartException is not null)
+        if (StartException is not null && (FailingContainerId is null || FailingContainerId == containerId))
             throw StartException;
         return Task.CompletedTask;
     }
@@ -289,7 +291,7 @@ public sealed class FakeDockerService : IModuleDockerService
         if (BeforeReady is not null)
             await BeforeReady();
         ct.ThrowIfCancellationRequested();
-        if (ReadinessException is not null)
+        if (ReadinessException is not null && (FailingContainerId is null || FailingContainerId == containerId))
             throw ReadinessException;
     }
 

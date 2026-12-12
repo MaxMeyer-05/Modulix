@@ -87,8 +87,7 @@ public class UpdateDockerfileTemplateDto
     public string? Description { get; set; }
 
     /// <summary>
-    /// The content of the Dockerfile template.
+    /// The replacement Dockerfile. When omitted, the current Dockerfile is kept.
     /// </summary>
-    [Required(ErrorMessage = "Content is required.")]
-    public IFormFile Content { get; set; } = null!;
+    public IFormFile? Content { get; set; }
 }

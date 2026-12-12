@@ -193,7 +193,7 @@ public class ModuleVersionServiceTests : ServiceTestBase
         Assert.Equal("replacement-container", module.ContainerId);
         Assert.Equal(ModuleStatus.Running, module.Status);
         Assert.Equal("module.dll", newVersion.ModuleEntryAssemblyFileName);
-        Assert.Equal(["build", "start", "ready", "remove:existing-container"], _dockerService.Calls);
+        Assert.Equal(["build", "stop:existing-container", "start", "ready", "remove:existing-container"], _dockerService.Calls);
         Assert.Equal(module.Id, result.Module.Id);
         Assert.Equal(ModuleStatus.Running, result.Module.Status);
         Assert.Equal(newVersion.StoragePath, result.Module.Versions.Single(v => v.Version == "v1.1.0").StoragePath);
@@ -238,7 +238,9 @@ public class ModuleVersionServiceTests : ServiceTestBase
         Assert.Equal(ModuleStatus.Running, module.Status);
         Assert.True(File.Exists(Path.Combine(originalPath, "original.dll")));
         Assert.Equal(failureStage == "scan" ? Array.Empty<string>() : ["replacement-container"], _dockerService.RemovedContainerIds);
-        Assert.Equal(failureStage == "scan" ? Array.Empty<string>() : ["build", "start", "ready", "remove:replacement-container"], _dockerService.Calls);
+        Assert.Equal(failureStage == "scan"
+            ? Array.Empty<string>()
+            : ["build", "stop:existing-container", "start", "ready", "remove:replacement-container", "start", "ready"], _dockerService.Calls);
         Assert.False(Directory.Exists(_endpointScanner.ScannedDirectory));
         var persisted = await _context.Modules.AsNoTracking().Include(m => m.Versions).SingleAsync(item => item.Id == module.Id);
         Assert.Equal("existing-container", persisted.ContainerId);
@@ -252,7 +254,7 @@ public class ModuleVersionServiceTests : ServiceTestBase
     [InlineData("start")]
     [InlineData("readiness")]
     [Trait("Feature", "UpdateModuleFiles")]
-    public async Task UpdateModuleFilesAsync_DockerFailure_PersistsFailedStatus(string failureStage)
+    public async Task UpdateModuleFilesAsync_DockerFailure_RestoresPreviousVersion(string failureStage)
     {
         var module = CreateTestModuleEntity("Docker failure", "api/v1/docker-failure", 8025);
         module.ContainerId = "existing-container";
@@ -260,6 +262,7 @@ public class ModuleVersionServiceTests : ServiceTestBase
         _context.Modules.Add(module);
         await _context.SaveChangesAsync();
         var failure = new InvalidOperationException("Simulated " + failureStage + " failure.");
+        _dockerService.FailingContainerId = "replacement-container";
 
         switch (failureStage)
         {
@@ -274,21 +277,51 @@ public class ModuleVersionServiceTests : ServiceTestBase
         var expectedCalls = failureStage switch
         {
             "build" => new[] { "build" },
-            "start" => ["build", "start"],
-            _ => ["build", "start", "ready"]
+            "start" => ["build", "stop:existing-container", "start", "remove:replacement-container", "start", "ready"],
+            _ => ["build", "stop:existing-container", "start", "ready", "remove:replacement-container", "start", "ready"]
         };
-        var newVersionDto = result.Module.Versions.Single(v => v.Version == "v1.1.0");
         Assert.Equal(expectedCalls, _dockerService.Calls);
-        Assert.Empty(_dockerService.RemovedContainerIds);
+        Assert.Equal(ModuleStatus.Running, result.Module.Status);
+        Assert.Equal("v1.0.0", result.Module.CurrentVersion);
+        Assert.Contains("Version 'v1.0.0' is still active", result.Message);
+        Assert.Contains(result.Module.Versions, v => v.Version == "v1.1.0");
+        var persisted = await _context.Modules.AsNoTracking().SingleAsync(item => item.Id == module.Id);
+        Assert.Equal(ModuleStatus.Running, persisted.Status);
+        Assert.Equal("v1.0.0", persisted.CurrentVersion);
+        Assert.Equal("existing-container", persisted.ContainerId);
+    }
+
+    [Theory]
+    [InlineData("start")]
+    [InlineData("readiness")]
+    [Trait("Feature", "UpdateModuleFiles")]
+    public async Task UpdateModuleFilesAsync_DockerFailureAndRestartFailure_PersistsFailedStatus(string failureStage)
+    {
+        var module = CreateTestModuleEntity("Docker failure", "api/v1/docker-failure", 8026);
+        module.ContainerId = "existing-container";
+        module.Status = ModuleStatus.Running;
+        _context.Modules.Add(module);
+        await _context.SaveChangesAsync();
+        var failure = new InvalidOperationException("Simulated " + failureStage + " failure.");
+
+        switch (failureStage)
+        {
+            case "start": _dockerService.StartException = failure; break;
+            case "readiness": _dockerService.ReadinessException = failure; break;
+        }
+
+        var result = await _sut.CreateModuleVersionAsync(module.Id,
+            new ModuleVersionCreateDto { Version = "v1.1.0", ModuleFile = CreateDummyZipFile() });
+
+        var expectedCalls = failureStage == "start"
+            ? new[] { "build", "stop:existing-container", "start", "remove:replacement-container", "start", "remove:existing-container" }
+            : ["build", "stop:existing-container", "start", "ready", "remove:replacement-container", "start", "ready", "remove:existing-container"];
+        Assert.Equal(expectedCalls, _dockerService.Calls);
         Assert.Equal(ModuleStatus.Failed, result.Module.Status);
-        Assert.Equal(_endpointScanner.ScannedDirectory, newVersionDto.StoragePath);
-        Assert.True(File.Exists(Path.Combine(newVersionDto.StoragePath!, "service.dll")));
-        var persisted = await _context.Modules.AsNoTracking().Include(m => m.Versions).SingleAsync(item => item.Id == module.Id);
-        var persistedNewVersion = persisted.Versions.Single(v => v.Version == "v1.1.0");
+        Assert.Equal("v1.1.0", result.Module.CurrentVersion);
+        var persisted = await _context.Modules.AsNoTracking().SingleAsync(item => item.Id == module.Id);
         Assert.Equal(ModuleStatus.Failed, persisted.Status);
-        Assert.Equal(newVersionDto.StoragePath, persistedNewVersion.StoragePath);
-        Assert.Equal("module.dll", persistedNewVersion.ModuleEntryAssemblyFileName);
-        Assert.Equal(failureStage == "build" ? "existing-container" : "replacement-container", persisted.ContainerId);
+        Assert.Null(persisted.ContainerId);
     }
 
     [Fact]
@@ -386,7 +419,7 @@ public class ModuleVersionServiceTests : ServiceTestBase
         var persisted = await _context.Modules.AsNoTracking().SingleAsync(item => item.Id == module.Id);
         Assert.Equal("winning-container", persisted.ContainerId);
         Assert.Equal("v2.0.0", persisted.CurrentVersion);
-        Assert.Equal(["build", "start", "ready", "remove:replacement-container"], _dockerService.Calls);
+        Assert.Equal(["build", "stop:existing-container", "start", "ready", "remove:replacement-container", "start", "ready"], _dockerService.Calls);
         Assert.Equal(["replacement-container"], _dockerService.RemovedContainerIds);
         Assert.False(Directory.Exists(_dockerService.BuiltStoragePath));
     }
@@ -454,7 +487,7 @@ public class ModuleVersionServiceTests : ServiceTestBase
 
         Assert.Equal("replacement-container", module.ContainerId);
         Assert.Equal(ModuleStatus.Running, module.Status);
-        Assert.Equal(["build", "start", "ready"], _dockerService.Calls);
+        Assert.Equal(["build", "stop:existing-container", "start", "ready", "remove:existing-container"], _dockerService.Calls);
         Assert.Equal(newVersionDto.StoragePath, _dockerService.BuiltStoragePath);
         Assert.Equal("updated.dll", _dockerService.BuiltEntryAssembly);
         Assert.True(File.Exists(Path.Combine(newVersionDto.StoragePath!, "updated.dll")));
@@ -523,11 +556,45 @@ public class ModuleVersionServiceTests : ServiceTestBase
         Assert.Equal("v1.0.0", result.CurrentVersion);
         Assert.Equal(ModuleStatus.Running, result.Status);
         Assert.Equal(v1.StoragePath, _dockerService.BuiltStoragePath);
-        Assert.Equal(["build", "start", "ready", "remove:v2-container"], _dockerService.Calls);
+        Assert.Equal(["build", "stop:v2-container", "start", "ready", "remove:v2-container"], _dockerService.Calls);
         Assert.True(File.Exists(dbFile));
         Assert.Equal("sqlite-runtime-data", await File.ReadAllTextAsync(dbFile));
         Assert.Equal(ModuleEndpointsStatus.Active, result.Endpoints.Single(e => e.EndpointPath == "/v1").Status);
         Assert.Equal(ModuleEndpointsStatus.Inactive, result.Endpoints.Single(e => e.EndpointPath == "/v2").Status);
+    }
+
+    [Fact]
+    [Trait("Feature", "RollbackModuleVersion")]
+    public async Task RollbackModuleVersionAsync_TargetContainerFails_RestartsActiveVersion()
+    {
+        var module = CreateTestModuleEntity("Rollback Failure", "api/v1/rollback-failure", 8031);
+        var v1 = module.Versions.Single();
+        v1.ReleasedAtUtc = DateTime.UtcNow.AddMinutes(-10);
+        module.Versions.Add(new ModuleVersion
+        {
+            ModuleId = module.Id,
+            Version = "v1.1.0",
+            ReleasedAtUtc = DateTime.UtcNow,
+            StoragePath = Path.Combine(_testRootDirectory, "rollback-failure-v2"),
+            ModuleEntryAssemblyFileName = "v2.dll"
+        });
+        module.CurrentVersion = "v1.1.0";
+        module.ContainerId = "v2-container";
+        module.Status = ModuleStatus.Running;
+        _context.Modules.Add(module);
+        await _context.SaveChangesAsync();
+        _dockerService.FailingContainerId = "replacement-container";
+        _dockerService.StartException = new InvalidOperationException("port already allocated");
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _sut.RollbackModuleVersionAsync(module.Id, "v1.0.0"));
+
+        Assert.Contains("Version 'v1.1.0' is still active", exception.Message);
+        Assert.Equal(["build", "stop:v2-container", "start", "remove:replacement-container", "start", "ready"], _dockerService.Calls);
+        var persisted = await _context.Modules.AsNoTracking().SingleAsync(item => item.Id == module.Id);
+        Assert.Equal("v1.1.0", persisted.CurrentVersion);
+        Assert.Equal("v2-container", persisted.ContainerId);
+        Assert.Equal(ModuleStatus.Running, persisted.Status);
     }
 
     [Fact]

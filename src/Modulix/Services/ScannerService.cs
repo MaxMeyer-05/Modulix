@@ -67,7 +67,7 @@ public class ScannerService : IScannerService
 
         currentVersion.ModuleEntryAssemblyFileName = result.EntryAssemblyFileName;
         module.Status = ModuleStatus.Created;
-        await _moduleEndpointExtension.CreateEndpointDiscrepancyReportAsync(module, result.DiscoveredEndpoints, ct);
+        await _moduleEndpointExtension.CreateEndpointDiscrepancyReportAsync(module, result.DiscoveredEndpoints, ct: ct);
 
         _logger.LogInformation("Processed queued scan result for module with ID '{ModuleId}'.", moduleId);
     }

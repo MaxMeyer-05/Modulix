@@ -35,6 +35,7 @@ public class DockerfileTemplatesController : ControllerBase
     [HttpPost]
     [ProducesResponseType<DockerfileTemplateDto>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> CreateDockerfileTemplate([FromForm] CreateDockerfileTemplateDto dto, CancellationToken ct)
     {
         var template = await _dockerfileTemplateService.CreateDockerfileTemplateAsync(dto, ct);
@@ -67,10 +68,25 @@ public class DockerfileTemplatesController : ControllerBase
     }
 
     /// <summary>
+    /// Retrieves the Dockerfile content of a template, including built-in templates.
+    /// </summary>
+    /// <param name="id">The ID of the Dockerfile template.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>The raw Dockerfile with unrendered placeholders.</returns>
+    [HttpGet("{id:int}/content")]
+    [Produces("text/plain")]
+    [ProducesResponseType<string>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetDockerfileTemplateContent(int id, CancellationToken ct)
+    {
+        return Content(await _dockerfileTemplateService.ReadContentAsync(id, ct), "text/plain");
+    }
+
+    /// <summary>
     /// Updates a specific Dockerfile template by its ID.
     /// </summary>
     /// <param name="id">The ID of the Dockerfile template.</param>
-    /// <param name="dto">The replacement metadata and Dockerfile.</param>
+    /// <param name="dto">The replacement metadata and, optionally, a replacement Dockerfile.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>The result of the update operation.</returns>
     [HttpPut("{id:int}")]

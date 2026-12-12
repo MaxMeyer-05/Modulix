@@ -35,6 +35,24 @@ public class DockerfileTemplateService : IDockerfileTemplateService
             throw new InvalidOperationException("Built-in Dockerfile templates cannot be changed.");
     }
 
+    private async Task<string> EnsureUniqueNameAsync(string fileName, int? excludedId, CancellationToken ct)
+    {
+        var name = fileName.Trim();
+        if (name.Length == 0)
+            throw new ArgumentException("The template name is required.");
+
+        var normalized = name.ToLower();
+        var isBuiltInName = new[] { GetBuiltIn(DefaultTemplateId)!, GetBuiltIn(SqliteTemplateId)! }
+            .Any(template => string.Equals(template.FileName, name, StringComparison.OrdinalIgnoreCase));
+        if (isBuiltInName || await _serverContext.DockerfileTemplates.AnyAsync(
+                e => e.Id != excludedId && e.FileName.ToLower() == normalized, ct))
+        {
+            throw new InvalidOperationException($"A Dockerfile template named '{name}' already exists.");
+        }
+
+        return name;
+    }
+
     /// <summary>
     /// The logger.
     /// </summary>
@@ -69,7 +87,9 @@ public class DockerfileTemplateService : IDockerfileTemplateService
     /// <inheritdoc />
     public async Task<DockerfileTemplateDto> CreateDockerfileTemplateAsync(CreateDockerfileTemplateDto createDockerfileTemplateDto, CancellationToken ct = default)
     {
+        var name = await EnsureUniqueNameAsync(createDockerfileTemplateDto.FileName, null, ct);
         var entity = createDockerfileTemplateDto.ToEntity();
+        entity.FileName = name;
 
         entity.StoragePath = await _templateStorage.SaveAsync(createDockerfileTemplateDto.Content, ct);
         _serverContext.DockerfileTemplates.Add(entity);
@@ -154,12 +174,15 @@ public class DockerfileTemplateService : IDockerfileTemplateService
         if (entity is null)
             throw new KeyNotFoundException($"Dockerfile template with ID {id} not found.");
 
+        var name = await EnsureUniqueNameAsync(updateDockerfileTemplateDto.FileName, id, ct);
         var oldStoragePath = entity.StoragePath;
         var oldFileName = entity.FileName;
         var oldDescription = entity.Description;
         var oldUpdatedAt = entity.UpdatedAtUtc;
-        var newStoragePath = await _templateStorage.SaveAsync(updateDockerfileTemplateDto.Content, ct);
-        entity.FileName = updateDockerfileTemplateDto.FileName;
+        var newStoragePath = updateDockerfileTemplateDto.Content is { } content
+            ? await _templateStorage.SaveAsync(content, ct)
+            : oldStoragePath;
+        entity.FileName = name;
         entity.Description = updateDockerfileTemplateDto.Description;
         entity.StoragePath = newStoragePath;
         entity.UpdatedAtUtc = DateTime.UtcNow;
@@ -174,11 +197,13 @@ public class DockerfileTemplateService : IDockerfileTemplateService
             entity.StoragePath = oldStoragePath;
             entity.UpdatedAtUtc = oldUpdatedAt;
             _serverContext.Entry(entity).State = EntityState.Unchanged;
-            _templateStorage.Delete(newStoragePath);
+            if (newStoragePath != oldStoragePath)
+                _templateStorage.Delete(newStoragePath);
             throw;
         }
 
-        _templateStorage.Delete(oldStoragePath);
+        if (newStoragePath != oldStoragePath)
+            _templateStorage.Delete(oldStoragePath);
         _logger.LogInformation("Updated Dockerfile template with ID {Id} in the database.", id);
     }
 }

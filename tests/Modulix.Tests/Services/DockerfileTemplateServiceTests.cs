@@ -137,6 +137,51 @@ public sealed class DockerfileTemplateServiceTests : ServiceTestBase
     }
 
     [Fact]
+    public async Task UpdateDockerfileTemplateAsync_WithoutContent_KeepsStoredFile()
+    {
+        await _sut.CreateDockerfileTemplateAsync(CreateDto("Before rename", "kept Dockerfile"));
+        var before = await _context.DockerfileTemplates.AsNoTracking().SingleAsync();
+
+        await _sut.UpdateDockerfileTemplateAsync(
+            before.Id,
+            new UpdateDockerfileTemplateDto { FileName = "After rename", Description = null });
+
+        var after = await _context.DockerfileTemplates.AsNoTracking().SingleAsync();
+        Assert.Equal("After rename", after.FileName);
+        Assert.Null(after.Description);
+        Assert.Equal(before.StoragePath, after.StoragePath);
+        Assert.Equal("kept Dockerfile", await File.ReadAllTextAsync(GetStoredFilePath(after.StoragePath)));
+    }
+
+    [Theory]
+    [InlineData(" existing template ")]
+    [InlineData(".NET 10 Default")]
+    public async Task CreateDockerfileTemplateAsync_DuplicateName_RejectsWithoutSaving(string duplicateName)
+    {
+        await _sut.CreateDockerfileTemplateAsync(CreateDto("Existing Template", "FROM alpine:3.20"));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            _sut.CreateDockerfileTemplateAsync(CreateDto(duplicateName, "FROM alpine:3.21")));
+
+        Assert.Equal(1, await _context.DockerfileTemplates.CountAsync());
+        Assert.Single(Directory.GetFiles(_storageOptions.Value.StorageBasePath, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task UpdateDockerfileTemplateAsync_DuplicateName_RejectsAndAllowsOwnName()
+    {
+        await _sut.CreateDockerfileTemplateAsync(CreateDto("First", "first Dockerfile"));
+        await _sut.CreateDockerfileTemplateAsync(CreateDto("Second", "second Dockerfile"));
+        var second = await _context.DockerfileTemplates.AsNoTracking().SingleAsync(e => e.FileName == "Second");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => _sut.UpdateDockerfileTemplateAsync(
+            second.Id, new UpdateDockerfileTemplateDto { FileName = "FIRST" }));
+        await _sut.UpdateDockerfileTemplateAsync(second.Id, new UpdateDockerfileTemplateDto { FileName = "second" });
+
+        Assert.Equal("second", (await _context.DockerfileTemplates.AsNoTracking().SingleAsync(e => e.Id == second.Id)).FileName);
+    }
+
+    [Fact]
     public async Task UpdateDockerfileTemplateAsync_DatabaseSaveFails_RestoresMetadataAndKeepsOnlyOriginalFile()
     {
         await _sut.CreateDockerfileTemplateAsync(CreateDto("Original name", "original Dockerfile"));

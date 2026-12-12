@@ -93,11 +93,12 @@ The management controllers require a JWT bearer token. Lists of modules, version
 | `DELETE` | `/api/v1/scanner/queue/{moduleId}` | Cancel a queued scan and delete its module. |
 | `GET` | `/api/v1/dockerfiles` | List built-in and custom Dockerfile templates. |
 | `GET` | `/api/v1/dockerfiles/{id}` | Get template metadata. |
+| `GET` | `/api/v1/dockerfiles/{id}/content` | Get the raw Dockerfile (`text/plain`), including built-in templates. |
 | `POST` | `/api/v1/dockerfiles` | Upload a custom template. |
-| `PUT` | `/api/v1/dockerfiles/{id}` | Replace a custom template. |
+| `PUT` | `/api/v1/dockerfiles/{id}` | Update a custom template; `Content` is optional and keeps the current Dockerfile when omitted. |
 | `DELETE` | `/api/v1/dockerfiles/{id}` | Delete a custom template. |
 
-Custom template uploads use multipart fields `FileName` (display name), `Description` (optional), and `Content` (Dockerfile, up to 1 MiB). Metadata is stored in SQLite; uploaded files are kept under `<storage-root>/dockerfile-templates/`. The `.NET 10 Default` and `.NET 10 with SQLite Directory` templates ship with the application and are read-only.
+Custom template uploads use multipart fields `FileName` (display name), `Description` (optional), and `Content` (Dockerfile, up to 1 MiB). Template names must be unique (case-insensitive, including built-in names); duplicates return `409 Conflict`. Metadata is stored in SQLite; uploaded files are kept under `<storage-root>/dockerfile-templates/`. The `.NET 10 Default` and `.NET 10 with SQLite Directory` templates ship with the application and are read-only.
 
 Send optional `DockerfileTemplateId` with a module or version upload to override the archive's Dockerfile. If omitted, the archive's Dockerfile takes precedence over the default. The selected template is snapshotted per version, so editing or deleting a template does not change previously uploaded versions or rollbacks. The snapshot filename `.modulix-dockerfile-template` is reserved and must not appear at the root of uploaded archives. When building, Modulix substitutes `{{BASE_IMAGE}}` (ASP.NET Core 10), `{{ENTRY_DLL}}` (inside a quoted JSON entrypoint), and `{{PORT}}` (the assigned container port). The SQLite template expects persistent data under `/app/data`.
 

@@ -23,7 +23,7 @@ internal sealed class DockerfileTemplateStorageService : IDockerfileTemplateStor
     public Task<string> SaveAsync(IFormFile content, CancellationToken ct = default)
     {
         if (content.Length is 0 or > 1_048_576)
-            throw new ArgumentException("The Dockerfile must be between 1 byte and 1 MiB.", nameof(content));
+            throw new ArgumentException("The Dockerfile must be between 1 byte and 1 MiB.");
 
         ArgumentException.ThrowIfNullOrWhiteSpace(content.FileName, nameof(content));
         var fileName = Path.GetFileName(content.FileName.Replace('\\', '/'));
@@ -31,7 +31,7 @@ internal sealed class DockerfileTemplateStorageService : IDockerfileTemplateStor
             fileName is "." or ".." ||
             fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
         {
-            throw new ArgumentException("The uploaded file must have a valid file name.", nameof(content));
+            throw new ArgumentException("The uploaded file must have a valid file name.");
         }
 
         var relativeFilePath = Path.Combine("dockerfile-templates", Guid.NewGuid().ToString("N"), fileName);
