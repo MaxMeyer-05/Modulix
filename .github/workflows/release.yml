@@ -33,10 +33,10 @@ jobs:
         run: dotnet restore Modulix.slnx
 
       - name: Publish Modulix Server
-        run: dotnet publish src/Modulix/Modulix.csproj -c Release --no-restore -o ./publish/server
+        run: dotnet publish src/Modulix/Modulix.csproj -c Release -f net10.0 --no-restore -o ./publish/server
 
       - name: Publish Modulix Web
-        run: dotnet publish src/Modulix.Web/Modulix.Web.csproj -c Release --no-restore -o ./publish/web
+        run: dotnet publish src/Modulix.Web/Modulix.Web.csproj -c Release -f net10.0 --no-restore -o ./publish/web
 
       - name: Package Server & Web as ZIP archives
         run: |

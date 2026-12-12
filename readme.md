@@ -12,7 +12,7 @@ Modulix is a .NET platform for hosting and managing modular web applications in 
 
 ## Requirements
 
-- .NET 10 SDK.
+- .NET 10 SDK. With the .NET 11 SDK installed, all projects additionally build for `net11.0`; `dotnet publish` requires `-f net10.0` or `-f net11.0`.
 - Docker Engine or Docker Desktop configured for Linux containers. The daemon must be able to access the module storage directory.
 - A Keycloak-compatible identity provider for the web frontend. The server can provision a local Keycloak and PostgreSQL stack automatically, or use an existing OpenID Connect provider.
 - Write access to the SQLite database, module storage, and application log directories.
